@@ -46,6 +46,31 @@ jobs:
           $venvs = (python -m pipx environment --value PIPX_LOCAL_VENVS).Trim()
           $bat = Join-Path $venvs "clipclaw\Lib\site-packages\clipclaw\assets\install-clipclaw.bat"
           if (-not (Test-Path $bat)) { throw "installer not bundled at $bat" }
+      - name: Run it from a network share (UNC path)
+        shell: pwsh
+        run: |
+          $unc = "\\localhost\" + $env:GITHUB_WORKSPACE.Substring(0,1) + "$" + $env:GITHUB_WORKSPACE.Substring(2) + "\install-clipclaw.bat"
+          Write-Host "Running $unc"
+          cmd /c "`"$unc`""
+          if ($LASTEXITCODE -ne 0) { throw "installer failed from UNC path ($LASTEXITCODE)" }
+      - name: Python install blocked (winget disabled by Group Policy)
+        shell: pwsh
+        env:
+          CLIPCLAW_TEST_NO_PYTHON: "1"
+        run: |
+          # A fake winget that fails like a Group Policy block: negative exit code.
+          $fake = Join-Path $env:RUNNER_TEMP "fakewinget"
+          New-Item -ItemType Directory -Force $fake | Out-Null
+          Set-Content -Path "$fake\winget.cmd" -Value "@echo This operation is disabled by Group Policy: Enable Windows Package Manager`r`n@exit /b -1978335231"
+          $env:PATH = "$fake;" + $env:PATH
+          $out = cmd /c "install-clipclaw.bat" 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          if ($code -eq 0) { throw "installer should have failed" }
+          if ($out -notmatch "The Python install failed") { throw "winget failure not detected" }
+          if ($out -notmatch "Software Center") { throw "no Software Center guidance" }
+          if ($out -match "Python was installed") { throw "claimed Python was installed" }
+          Write-Host "Blocked-winget path behaves correctly"
       - name: Check the result
         shell: pwsh
         run: |

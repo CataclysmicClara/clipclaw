@@ -18,6 +18,15 @@ setlocal EnableExtensions EnableDelayedExpansion
 title ClipClaw installer
 set "PY="
 
+rem Work from the user's profile folder. When this file runs from a network
+rem share (\\server\share), cmd can't use that as the current folder and
+rem falls back to C:\Windows. Nothing below uses relative paths.
+set "SCRIPT_DIR=%~dp0"
+cd /d "%USERPROFILE%"
+if "%SCRIPT_DIR:~0,2%"=="\\" (
+    echo Running from a network share. The UNC path message above is harmless.
+)
+
 if "%CLIPCLAW_UPDATE%"=="1" (
     echo Updating ClipClaw. Waiting for the app to close...
     timeout /t 3 /nobreak >nul
@@ -34,27 +43,30 @@ if errorlevel 1 (
     echo winget is not available on this PC.
     goto python_help
 )
+rem winget can fail with a large negative exit code, for example when
+rem Group Policy disables it. "if errorlevel 1" treats negative codes as
+rem success, so compare the exact value instead.
 set "PY_INSTALL_OK="
 winget install --exact --id Python.Python.3.14 --scope user --silent --accept-package-agreements --accept-source-agreements
-if not errorlevel 1 set "PY_INSTALL_OK=1"
+if !errorlevel! equ 0 set "PY_INSTALL_OK=1"
 if not defined PY_INSTALL_OK (
     echo Python 3.14 install did not finish. Trying Python 3.13...
     winget install --exact --id Python.Python.3.13 --scope user --silent --accept-package-agreements --accept-source-agreements
-    if not errorlevel 1 set "PY_INSTALL_OK=1"
+    if !errorlevel! equ 0 set "PY_INSTALL_OK=1"
 )
+rem The new install is not on this window's PATH yet, so look in the
+rem standard folders directly. Only a Python we can find counts.
+call :find_python
+if defined PY goto have_python
 if not defined PY_INSTALL_OK (
     echo The Python install failed.
     goto python_help
 )
-rem The new install is not on this window's PATH yet, so look in the
-rem standard folders directly.
-call :find_python
-if not defined PY (
-    echo.
-    echo Python was installed but this window can't see it yet.
-    echo Close this window and run install-clipclaw.bat again.
-    goto fail
-)
+echo.
+echo winget says Python was installed, but it isn't in the usual folders.
+echo Close this window and run install-clipclaw.bat again.
+echo If it still can't find Python, install it from Software Center.
+goto python_help
 
 :have_python
 for /f "delims=" %%v in ('call "!PY!" -c "import platform;print(platform.python_version())"') do set "PYVER=%%v"
@@ -167,6 +179,8 @@ rem  :find_python  sets PY to the full path of a Python 3.10+
 rem ------------------------------------------------------------
 :find_python
 set "PY="
+rem Test hook: pretend no Python is installed (used by CI).
+if "%CLIPCLAW_TEST_NO_PYTHON%"=="1" goto :eof
 rem The py launcher (classic installer or the Python install manager)
 for %%c in ("py -3" "py") do (
     if not defined PY (
