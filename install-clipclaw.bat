@@ -31,15 +31,20 @@ if defined PY goto have_python
 echo Python 3.10 or newer was not found. Installing Python 3.14 with winget...
 where winget >nul 2>nul
 if errorlevel 1 (
-    echo.
     echo winget is not available on this PC.
-    echo Install Python from https://www.python.org/downloads/ and run this file again.
-    goto fail
+    goto python_help
 )
+set "PY_INSTALL_OK="
 winget install --exact --id Python.Python.3.14 --scope user --silent --accept-package-agreements --accept-source-agreements
-if errorlevel 1 (
+if not errorlevel 1 set "PY_INSTALL_OK=1"
+if not defined PY_INSTALL_OK (
     echo Python 3.14 install did not finish. Trying Python 3.13...
     winget install --exact --id Python.Python.3.13 --scope user --silent --accept-package-agreements --accept-source-agreements
+    if not errorlevel 1 set "PY_INSTALL_OK=1"
+)
+if not defined PY_INSTALL_OK (
+    echo The Python install failed.
+    goto python_help
 )
 rem The new install is not on this window's PATH yet, so look in the
 rem standard folders directly.
@@ -191,6 +196,25 @@ set "SC_FOLDER=%~1"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$s = (New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath($env:SC_FOLDER) + '\ClipClaw.lnk'); $s.TargetPath = $env:CCEXE; $s.WorkingDirectory = $env:USERPROFILE; $s.Description = 'Download videos with yt-dlp'; if ($env:CCICO) { $s.IconLocation = $env:CCICO + ',0' }; $s.Save()"
 if errorlevel 1 (echo Could not add a shortcut to %~2.) else (echo Added a ClipClaw shortcut to %~2.)
 goto :eof
+
+:python_help
+echo.
+echo ============================================================
+echo  Python couldn't be installed automatically.
+echo.
+echo  1. Open Software Centre from the Start menu.
+echo  2. Search for Python, then install Python 3.10 or newer.
+echo  3. When it's finished, run install-clipclaw.bat again.
+echo.
+echo  No Software Centre on this PC? Get Python from
+echo  https://www.python.org/downloads/ instead.
+echo ============================================================
+reg query "HKCR\softwarecenter" >nul 2>nul
+if not errorlevel 1 (
+    echo Opening Software Centre...
+    start "" "softwarecenter:Page=AvailableSoftware"
+)
+goto fail
 
 :fail
 echo.

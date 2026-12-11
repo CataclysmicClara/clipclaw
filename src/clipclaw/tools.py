@@ -485,7 +485,12 @@ def update_all(log: Log = print, progress: Optional[Progress] = None) -> UpdateR
                 continue
 
             log(f"Downloading {pkg.key}...")
-            _install(pkg, chain, bindir, log, progress)
+            try:
+                _install(pkg, chain, bindir, log, progress)
+            except (OSError, TimeoutError) as first_error:
+                # One retry for flaky connections (timeouts, resets).
+                log(f"{pkg.key} download failed ({first_error}), retrying...")
+                _install(pkg, chain, bindir, log, progress)
             manifest[pkg.key] = {"key": key}
             _save_manifest(manifest)
             for tool, path in zip(pkg.provides, targets):
