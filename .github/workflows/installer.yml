@@ -24,10 +24,11 @@ jobs:
       - name: Check the result
         shell: pwsh
         run: |
-          $bin = Join-Path $env:USERPROFILE ".local\bin"
+          # Runners preset PIPX_BIN_DIR, so ask pipx where it put the app.
+          $bin = (python -m pipx environment --value PIPX_BIN_DIR).Trim()
           if (-not (Test-Path "$bin\clipclaw.exe")) { throw "clipclaw.exe missing from $bin" }
-          $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-          if ($userPath -notlike "*$bin*") { throw "pipx bin folder not on user PATH: $userPath" }
+          $fullPath = [Environment]::GetEnvironmentVariable("Path", "User") + ";" + [Environment]::GetEnvironmentVariable("Path", "Machine")
+          if ($fullPath -notlike "*$bin*") { throw "pipx bin folder $bin not on PATH: $fullPath" }
           $tools = Join-Path $env:LOCALAPPDATA "clipclaw\bin"
           foreach ($t in "yt-dlp", "ffmpeg", "ffprobe", "deno") {
             if (-not (Test-Path "$tools\$t.exe")) { throw "$t.exe missing from $tools" }
