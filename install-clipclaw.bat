@@ -202,16 +202,16 @@ echo.
 echo ============================================================
 echo  Python couldn't be installed automatically.
 echo.
-echo  1. Open Software Centre from the Start menu.
+echo  1. Open Software Center from the Start menu.
 echo  2. Search for Python, then install Python 3.10 or newer.
 echo  3. When it's finished, run install-clipclaw.bat again.
 echo.
-echo  No Software Centre on this PC? Get Python from
+echo  No Software Center on this PC? Get Python from
 echo  https://www.python.org/downloads/ instead.
 echo ============================================================
 reg query "HKCR\softwarecenter" >nul 2>nul
 if not errorlevel 1 (
-    echo Opening Software Centre...
+    echo Opening Software Center...
     start "" "softwarecenter:Page=AvailableSoftware"
 )
 goto fail
