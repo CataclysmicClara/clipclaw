@@ -61,6 +61,37 @@ jobs:
           raise SystemExit(out.returncode)
           PY
 
+  ntfy-check:
+    # Publishes a report to a throwaway topic (not the real reports topic)
+    # and reads it back, to prove the JSON publish format works on ntfy.sh.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e .
+      - name: Send a test report and read it back
+        env:
+          CLIPCLAW_FEEDBACK_URL: https://ntfy.sh/clipclaw-ci-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request
+          from clipclaw import feedback
+          feedback.send("bug", "CI test report", "CI")
+          url = os.environ["CLIPCLAW_FEEDBACK_URL"] + "/json?poll=1"
+          msgs = [json.loads(l) for l in urllib.request.urlopen(url, timeout=20).read().decode().splitlines() if l.strip()]
+          msgs = [m for m in msgs if m.get("event") == "message"]
+          print(json.dumps(msgs, indent=1))
+          assert len(msgs) == 1, msgs
+          m = msgs[0]
+          assert m["title"] == "ClipClaw bug report" and m["tags"] == ["bug"], m
+          assert m["message"].startswith("CI test report") and "Name: CI" in m["message"], m
+          assert "triggered" not in m["message"], m
+          print("ntfy JSON publish OK")
+          PY
+
   build:
     runs-on: ubuntu-latest
     steps:

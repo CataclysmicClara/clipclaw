@@ -5,6 +5,9 @@ from __future__ import annotations
 import getpass
 import os
 import platform
+import json
+import urllib.error
+import urllib.parse
 import urllib.request
 
 from . import __version__
@@ -50,26 +53,52 @@ def build_body(text: str, name: str = "") -> bytes:
 
 
 def send(kind: str, text: str, name: str = "") -> None:
-    """POST the report. Raises on any failure so the caller can say so."""
+    """Publish the report. Raises on any failure so the caller can say so.
+
+    Uses ntfy's JSON publishing: topic, title, tags and message all travel
+    in the request body. If anything between here and ntfy drops the body
+    (some corporate proxies do, and urllib turns a redirected POST into a
+    body-less GET), ntfy gets no topic and rejects the request, instead of
+    posting an empty "triggered" message under our title. Redirects are
+    refused for the same reason.
+    """
     if not text.strip():
         raise ValueError("The message is empty.")
     title, tag = KINDS.get(kind, KINDS["bug"])
+    parts = urllib.parse.urlsplit(NTFY_URL)
+    server = f"{parts.scheme}://{parts.netloc}/"
+    topic = parts.path.strip("/")
+    message = build_body(text, name).decode("utf-8")
+    payload = json.dumps(
+        {"topic": topic, "title": title, "tags": [tag], "message": message}
+    ).encode("utf-8")
     req = urllib.request.Request(
-        NTFY_URL,
-        data=build_body(text, name),
+        server,
+        data=payload,
         method="POST",
         headers={
-            "Title": title,
-            "Tags": tag,
-            "Content-Type": "text/plain; charset=utf-8",
+            "Content-Type": "application/json",
             "User-Agent": f"ClipClaw/{__version__}",
         },
     )
     from .tools import _opener  # certifi-aware HTTPS
 
-    with _opener().open(req, timeout=15) as resp:
-        if resp.status >= 300:
-            raise RuntimeError(f"Server answered {resp.status}")
+    try:
+        with _opener(follow_redirects=False).open(req, timeout=15) as resp:
+            answer = resp.read(65536)
+    except urllib.error.HTTPError as err:
+        if 300 <= err.code < 400:
+            raise RuntimeError(
+                f"The connection was redirected (HTTP {err.code}), "
+                "probably by a network proxy. Nothing was sent."
+            ) from err
+        raise RuntimeError(f"The server answered HTTP {err.code}.") from err
+    try:
+        result = json.loads(answer)
+    except ValueError:
+        raise RuntimeError("The server's answer wasn't from ntfy. A network proxy may be in the way.")
+    if not result.get("id") or not (result.get("message") or "").strip():
+        raise RuntimeError("ntfy didn't accept the message.")
 
 
 __all__ = ["send", "system_info", "build_body", "username", "KINDS"]
