@@ -16,6 +16,13 @@ jobs:
       CLIPCLAW_DESKTOP_SHORTCUT: "1"
     steps:
       - uses: actions/checkout@v4
+      - name: Note the latest release before installing
+        # A release published while this job runs would otherwise look like
+        # the installer picking an old version.
+        shell: pwsh
+        run: |
+          $before = (Invoke-RestMethod https://pypi.org/pypi/clipclaw/json).info.version
+          "LATEST_BEFORE=$before" | Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Run install-clipclaw.bat
         shell: cmd
         run: call install-clipclaw.bat
@@ -28,7 +35,7 @@ jobs:
           $latest = (Invoke-RestMethod https://pypi.org/pypi/clipclaw/json).info.version
           $got = ((python -m pipx runpip clipclaw show clipclaw) | Select-String '^Version:').ToString().Split(':')[1].Trim()
           Write-Host "PyPI latest $latest, installed $got"
-          if ($got -ne $latest) { throw "installer gave $got, expected $latest" }
+          if ($got -ne $latest -and $got -ne $env:LATEST_BEFORE) { throw "installer gave $got, expected $latest" }
       - name: Run it with this checkout instead of the PyPI release
         shell: cmd
         env:
