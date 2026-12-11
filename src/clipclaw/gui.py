@@ -12,7 +12,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import List, Optional
 
-from . import __version__, paths, settings as settings_mod, tools as tools_mod
+from . import __version__, paths, selfupdate, settings as settings_mod, tools as tools_mod
 from .downloader import Cancelled, Job, Tools, find_tools
 from .settings import QUALITY_BEST, QUALITY_MP4, VERTICAL_PILLARBOX, VERTICAL_ROTATE
 
@@ -27,6 +27,7 @@ class App:
         self.tools: Optional[Tools] = None
         self.job: Optional[Job] = None
         self.busy = False
+        self.pending_update: Optional[tuple] = None
 
         root.title(f"ClipClaw {__version__}")
         self._set_icon()
@@ -36,6 +37,7 @@ class App:
         self.root.after(POLL_MS, self._poll)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.update_tools()
+        self.check_for_app_update()
 
     def _set_icon(self) -> None:
         assets = Path(__file__).with_name("assets")
@@ -204,10 +206,97 @@ class App:
 
     def _set_busy(self, busy: bool) -> None:
         self.busy = busy
+        if not busy and self.pending_update:
+            # Wait until the tool check or a download has finished.
+            self.root.after(200, self._offer_app_update)
         ready = self.tools is not None
         self.download_btn.configure(state="disabled" if busy or not ready else "normal")
         self.cancel_btn.configure(state="normal" if busy and self.job else "disabled")
         self.update_btn.configure(state="disabled" if busy else "normal")
+
+    # ----------------------------------------------------- ClipClaw update
+
+    def check_for_app_update(self) -> None:
+        def work() -> None:
+            found = selfupdate.check()
+            if found:
+                self.events.put(("app_update", found))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _offer_app_update(self) -> None:
+        if not self.pending_update or self.busy:
+            return
+        version, wheel = self.pending_update
+        self.pending_update = None
+
+        dlg = tk.Toplevel(self.root)
+        dlg.title("ClipClaw update")
+        dlg.transient(self.root)
+        dlg.resizable(False, False)
+        frame = ttk.Frame(dlg, padding=16)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text=f"ClipClaw {version} is available.", font="TkHeadingFont").pack(anchor="w")
+        ttk.Label(frame, text=f"You have version {__version__}.").pack(anchor="w", pady=(4, 0))
+        if selfupdate.update_method() == "installer":
+            note = "Updating closes ClipClaw and runs the installer in a new window."
+        else:
+            note = "Updating installs the new version and restarts ClipClaw."
+        ttk.Label(frame, text=note, foreground="#555").pack(anchor="w", pady=(8, 12))
+        buttons = ttk.Frame(frame)
+        buttons.pack(anchor="e")
+
+        def update() -> None:
+            dlg.destroy()
+            self._run_app_update(version, wheel)
+
+        ttk.Button(buttons, text=f"Stay on {__version__}", command=dlg.destroy).pack(side="right")
+        ttk.Button(buttons, text="Update", command=update).pack(side="right", padx=(0, 8))
+        dlg.bind("<Escape>", lambda e: dlg.destroy())
+        dlg.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_width()) // 2
+        y = self.root.winfo_rooty() + 120
+        dlg.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        dlg.grab_set()
+
+    def _run_app_update(self, version: str, wheel: str) -> None:
+        if selfupdate.update_method() == "installer":
+            try:
+                selfupdate.launch_windows_installer()
+            except Exception as exc:
+                messagebox.showerror("ClipClaw", f"Could not start the installer: {exc}")
+                return
+            self._on_close()
+            return
+
+        self._set_busy(True)
+        self.status_var.set(f"Updating ClipClaw to {version}...")
+        self.progress.configure(mode="indeterminate")
+        self.progress.start(12)
+
+        def work() -> None:
+            try:
+                selfupdate.pip_upgrade(wheel, log=lambda m: self.events.put(("log", m)))
+                self.events.put(("app_updated", version, None))
+            except Exception as exc:
+                self.events.put(("app_updated", version, str(exc)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _after_app_update(self, version: str, error: Optional[str]) -> None:
+        self.progress.stop()
+        self.progress.configure(mode="determinate", value=0)
+        self._set_busy(False)
+        if error:
+            self.status_var.set("Update failed")
+            self._log(error)
+            messagebox.showerror("ClipClaw", error)
+            return
+        self.status_var.set(f"Updated to {version}")
+        if messagebox.askyesno("ClipClaw", f"ClipClaw {version} is installed. Restart now to use it?"):
+            self._save_settings()
+            self.root.destroy()
+            selfupdate.restart()
 
     # ---------------------------------------------------------- tool update
 
@@ -318,6 +407,11 @@ class App:
                         self.status_var.set(f"Downloading {label}: {mb:.1f} MB")
                 elif kind == "tools_done":
                     self._show_tools(event[1])
+                elif kind == "app_update":
+                    self.pending_update = event[1]
+                    self._offer_app_update()
+                elif kind == "app_updated":
+                    self._after_app_update(event[1], event[2])
                 elif kind == "download_done":
                     _, done, failed = event
                     for f in done:

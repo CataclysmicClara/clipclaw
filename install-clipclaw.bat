@@ -10,12 +10,18 @@ rem  5. Downloads yt-dlp, ffmpeg, ffprobe and deno (about 150 MB)
 rem  6. Adds ClipClaw to the Start menu, and to the desktop if you want
 rem
 rem  No admin rights needed. Safe to run again to update ClipClaw.
+rem  ClipClaw sets CLIPCLAW_UPDATE=1 when it runs this file to update itself.
 rem  Set CLIPCLAW_NONINTERACTIVE=1 to skip the prompts (used by CI), and
 rem  CLIPCLAW_DESKTOP_SHORTCUT=1 with it to still get a desktop shortcut.
 rem ============================================================
 setlocal EnableExtensions EnableDelayedExpansion
 title ClipClaw installer
 set "PY="
+
+if "%CLIPCLAW_UPDATE%"=="1" (
+    echo Updating ClipClaw. Waiting for the app to close...
+    timeout /t 3 /nobreak >nul
+)
 
 echo.
 echo === Step 1 of 6: Python ===
@@ -120,6 +126,8 @@ if defined CCICO if not exist "!CCICO!" set "CCICO="
 call :make_shortcut Programs "the Start menu"
 
 set "WANT_DESKTOP=N"
+rem When updating, leave the desktop alone. An existing shortcut still works.
+if "%CLIPCLAW_UPDATE%"=="1" goto shortcuts_done
 if "%CLIPCLAW_NONINTERACTIVE%"=="1" (
     if "%CLIPCLAW_DESKTOP_SHORTCUT%"=="1" set "WANT_DESKTOP=Y"
 ) else (

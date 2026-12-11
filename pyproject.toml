@@ -35,5 +35,8 @@ path = "src/clipclaw/__init__.py"
 [tool.hatch.build.targets.wheel]
 packages = ["src/clipclaw"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"install-clipclaw.bat" = "clipclaw/assets/install-clipclaw.bat"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

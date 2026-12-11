@@ -1,0 +1,124 @@
+"""Check PyPI for a newer ClipClaw and update to it.
+
+Windows runs the bundled install-clipclaw.bat in its own window, because
+clipclaw.exe is locked while the app is running. The app quits so the
+installer can replace it, and the installer offers to start it again.
+
+macOS and Linux upgrade in place with pip in the environment ClipClaw runs
+from (a pipx venv, a virtualenv or a user install), then restart the app.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+from pathlib import Path
+from typing import Callable, Optional, Tuple
+
+from . import __version__, paths
+
+PYPI_JSON = "https://pypi.org/pypi/clipclaw/json"
+
+
+def parse_version(text: str) -> Optional[Tuple[int, ...]]:
+    """'0.1.2' -> (0, 1, 2). Pre-releases and odd strings give None."""
+    if not re.fullmatch(r"\d+(\.\d+)*", text.strip()):
+        return None
+    return tuple(int(p) for p in text.strip().split("."))
+
+
+def is_newer(latest: str, current: str = __version__) -> bool:
+    a, b = parse_version(latest), parse_version(current)
+    return bool(a and b and a > b)
+
+
+def fetch_latest() -> Tuple[str, str]:
+    """Return (version, wheel_url) of the newest release on PyPI."""
+    from .tools import _opener, _request  # reuse the certifi-aware opener
+
+    with _opener().open(_request(PYPI_JSON), timeout=10) as resp:
+        data = json.load(resp)
+    version = data["info"]["version"]
+    wheel = next(
+        (f["url"] for f in data.get("urls", []) if f.get("packagetype") == "bdist_wheel"), ""
+    )
+    return version, wheel
+
+
+def check() -> Optional[Tuple[str, str]]:
+    """(version, wheel_url) if a newer release exists, else None.
+
+    Never raises: offline, PyPI down or anything odd means no prompt.
+    """
+    if os.environ.get("CLIPCLAW_NO_SELF_UPDATE"):
+        return None
+    try:
+        version, wheel = fetch_latest()
+    except Exception:
+        return None
+    return (version, wheel) if is_newer(version) else None
+
+
+# --------------------------------------------------------------------------
+# Windows: hand over to the installer
+# --------------------------------------------------------------------------
+
+
+def installer_path() -> Path:
+    return Path(__file__).with_name("assets") / "install-clipclaw.bat"
+
+
+def launch_windows_installer() -> None:
+    """Copy the installer out of the package (pipx is about to replace the
+    package folder) and start it in a new console window."""
+    src = installer_path()
+    if not src.is_file():
+        raise RuntimeError("The installer isn't bundled with this copy of ClipClaw.")
+    dst = Path(tempfile.gettempdir()) / "install-clipclaw.bat"
+    shutil.copyfile(src, dst)
+    env = os.environ.copy()
+    env["CLIPCLAW_UPDATE"] = "1"
+    subprocess.Popen(
+        ["cmd.exe", "/c", "start", "ClipClaw update", "cmd.exe", "/c", str(dst)],
+        env=env,
+        cwd=str(Path.home()),
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        close_fds=True,
+    )
+
+
+# --------------------------------------------------------------------------
+# macOS and Linux: pip upgrade in place
+# --------------------------------------------------------------------------
+
+
+def pip_upgrade(wheel_url: str, log: Callable[[str], None]) -> None:
+    spec = f"clipclaw @ {wheel_url}" if wheel_url else "clipclaw"
+    cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "--no-cache-dir",
+           "--disable-pip-version-check", spec]
+    if sys.prefix == sys.base_prefix:
+        # Not in a venv, so ClipClaw was installed with pip install --user.
+        cmd.insert(4, "--user")
+    log("Running: " + " ".join(cmd))
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    for line in (proc.stdout + proc.stderr).splitlines()[-8:]:
+        log(line)
+    if proc.returncode != 0:
+        raise RuntimeError(
+            "pip could not update ClipClaw. Update it yourself with: pipx upgrade clipclaw"
+        )
+
+
+def restart() -> None:
+    """Start a fresh copy of the app in place of this one."""
+    os.execv(sys.executable, [sys.executable, "-m", "clipclaw"])
+
+
+def update_method() -> str:
+    return "installer" if paths.system() == "windows" else "pip"

@@ -114,3 +114,35 @@ def test_defaults():
 
 def test_converted_name():
     assert converted_name(Path("/x/My clip [abc].webm")) == "My clip [abc] [1080p50].mp4"
+
+
+def test_version_compare():
+    from clipclaw.selfupdate import is_newer, parse_version
+
+    assert is_newer("0.1.10", "0.1.9")
+    assert is_newer("1.0", "0.9.9")
+    assert not is_newer("0.1.2", "0.1.2")
+    assert not is_newer("0.1.1", "0.1.2")
+    assert not is_newer("0.2.0rc1", "0.1.2")  # pre-releases never prompt
+    assert parse_version("junk") is None
+
+
+def test_check_is_quiet_offline(monkeypatch):
+    from clipclaw import selfupdate
+
+    def boom():
+        raise OSError("offline")
+
+    monkeypatch.delenv("CLIPCLAW_NO_SELF_UPDATE", raising=False)
+    monkeypatch.setattr(selfupdate, "fetch_latest", boom)
+    assert selfupdate.check() is None
+    monkeypatch.setattr(selfupdate, "fetch_latest", lambda: ("999.0", "https://x/clipclaw.whl"))
+    assert selfupdate.check() == ("999.0", "https://x/clipclaw.whl")
+    monkeypatch.setattr(selfupdate, "fetch_latest", lambda: ("0.0.1", ""))
+    assert selfupdate.check() is None
+
+
+def test_installer_is_bundled_in_source_tree():
+    from pathlib import Path
+
+    assert (Path(__file__).parent.parent / "install-clipclaw.bat").is_file()

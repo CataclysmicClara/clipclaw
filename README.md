@@ -68,9 +68,9 @@ If you're offline when the app opens, it keeps using the copies it already has. 
 
 ## Updating the app itself
 
-```
-pipx upgrade clipclaw
-```
+ClipClaw checks PyPI for a newer version of itself when it opens. If there is one, you can choose **Update** or stay on your current version. On Windows, Update closes ClipClaw and runs the installer in a new window. On macOS and Linux, it upgrades with pip and restarts the app. If you're offline, it skips the check without a message.
+
+You can also update by hand with `pipx upgrade clipclaw`, or on Windows by running `install-clipclaw.bat` again.
 
 ## Development
 
