@@ -6,7 +6,9 @@ A small desktop app for downloading videos with [yt-dlp](https://github.com/yt-d
 
 ## Install
 
-You need Python 3.10 or newer.
+**Windows, easiest:** download [install-clipclaw.bat](https://github.com/CataclysmicClara/clipclaw/raw/main/install-clipclaw.bat) and double-click it. It installs Python if you don't have it, then pipx and ClipClaw, sets up your PATH, downloads the tools and adds a Start menu shortcut. Run it again any time to update ClipClaw.
+
+**Any system:** you need Python 3.10 or newer.
 
 ```
 pipx install clipclaw

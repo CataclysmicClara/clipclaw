@@ -1,0 +1,164 @@
+@echo off
+rem ============================================================
+rem  ClipClaw installer for Windows
+rem
+rem  1. Finds Python 3.10+ or installs Python 3.14 with winget
+rem  2. Installs pipx
+rem  3. Installs (or updates) ClipClaw with pipx
+rem  4. Adds pipx's app folder to your user PATH
+rem  5. Downloads yt-dlp, ffmpeg, ffprobe and deno (about 150 MB)
+rem  6. Adds ClipClaw to the Start menu
+rem
+rem  No admin rights needed. Safe to run again to update ClipClaw.
+rem  Set CLIPCLAW_NONINTERACTIVE=1 to skip the prompts (used by CI).
+rem ============================================================
+setlocal EnableExtensions EnableDelayedExpansion
+title ClipClaw installer
+set "PY="
+
+echo.
+echo === Step 1 of 6: Python ===
+call :find_python
+if defined PY goto have_python
+
+echo Python 3.10 or newer was not found. Installing Python 3.14 with winget...
+where winget >nul 2>nul
+if errorlevel 1 (
+    echo.
+    echo winget is not available on this PC.
+    echo Install Python from https://www.python.org/downloads/ and run this file again.
+    goto fail
+)
+winget install --exact --id Python.Python.3.14 --scope user --silent --accept-package-agreements --accept-source-agreements
+if errorlevel 1 (
+    echo Python 3.14 install did not finish. Trying Python 3.13...
+    winget install --exact --id Python.Python.3.13 --scope user --silent --accept-package-agreements --accept-source-agreements
+)
+rem The new install is not on this window's PATH yet, so look in the
+rem standard folders directly.
+call :find_python
+if not defined PY (
+    echo.
+    echo Python was installed but this window can't see it yet.
+    echo Close this window and run install-clipclaw.bat again.
+    goto fail
+)
+
+:have_python
+for /f "delims=" %%v in ('call "!PY!" -c "import platform;print(platform.python_version())"') do set "PYVER=%%v"
+echo Using Python !PYVER! at "!PY!"
+
+"!PY!" -c "import tkinter" >nul 2>nul
+if errorlevel 1 (
+    echo.
+    echo This Python was installed without tkinter, which ClipClaw needs for its window.
+    echo Re-run the Python installer, choose Modify, and tick "tcl/tk and IDLE".
+    goto fail
+)
+
+echo.
+echo === Step 2 of 6: pipx ===
+"!PY!" -m pip install --user --upgrade --disable-pip-version-check --no-warn-script-location pipx
+if errorlevel 1 (
+    echo pip could not install pipx. Trying to set up pip first...
+    "!PY!" -m ensurepip --upgrade
+    "!PY!" -m pip install --user --upgrade --disable-pip-version-check --no-warn-script-location pipx
+    if errorlevel 1 goto fail
+)
+
+echo.
+echo === Step 3 of 6: ClipClaw ===
+"!PY!" -m pipx install --force clipclaw
+if errorlevel 1 goto fail
+
+echo.
+echo === Step 4 of 6: PATH ===
+"!PY!" -m pipx ensurepath
+rem Also make it work in this window straight away.
+for /f "delims=" %%d in ('call "!PY!" -m pipx environment --value PIPX_BIN_DIR') do set "PIPX_BIN=%%d"
+if defined PIPX_BIN set "PATH=!PIPX_BIN!;!PATH!"
+
+echo.
+echo === Step 5 of 6: yt-dlp, ffmpeg, ffprobe and deno ===
+echo Downloading the tools ClipClaw uses. This takes a minute the first time.
+for /f "delims=" %%d in ('call "!PY!" -m pipx environment --value PIPX_LOCAL_VENVS') do set "VENVS=%%d"
+set "CCPY=!VENVS!\clipclaw\Scripts\python.exe"
+if not exist "!CCPY!" (
+    echo Could not find ClipClaw's Python at "!CCPY!".
+    echo ClipClaw will download the tools itself when it first opens.
+) else (
+    "!CCPY!" -c "from clipclaw import tools; r = tools.update_all(); [print('  %%-8s %%s' %% (n, s.version or s.message)) for n, s in r.tools.items()]; raise SystemExit(0 if r.ready else 1)"
+    if errorlevel 1 (
+        echo Some tools did not download. ClipClaw will try again when it opens.
+    )
+)
+
+echo.
+echo === Step 6 of 6: Start menu shortcut ===
+set "CCEXE="
+if defined PIPX_BIN if exist "!PIPX_BIN!\clipclaw.exe" set "CCEXE=!PIPX_BIN!\clipclaw.exe"
+if defined CCEXE (
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "$s = (New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Programs') + '\ClipClaw.lnk'); $s.TargetPath = $env:CCEXE; $s.WorkingDirectory = $env:USERPROFILE; $s.Description = 'Download videos with yt-dlp'; $s.Save()"
+    if errorlevel 1 (echo Could not create the shortcut. You can still run clipclaw from a terminal.) else (echo Added ClipClaw to the Start menu.)
+) else (
+    echo Skipped: clipclaw.exe was not found in the pipx folder.
+)
+
+where clipclaw >nul 2>nul
+if errorlevel 1 (
+    echo.
+    echo ClipClaw is installed, but the clipclaw command isn't on PATH in this window.
+    echo Open it from the Start menu, or open a new terminal window and type: clipclaw
+    goto done
+)
+
+echo.
+echo ============================================================
+echo  ClipClaw is installed.
+echo  Open it from the Start menu, or type clipclaw in a new terminal.
+echo ============================================================
+echo.
+if "%CLIPCLAW_NONINTERACTIVE%"=="1" goto done
+choice /c YN /m "Start ClipClaw now"
+if errorlevel 2 goto done
+start "" clipclaw
+goto done
+
+rem ------------------------------------------------------------
+rem  :find_python  sets PY to the full path of a Python 3.10+
+rem ------------------------------------------------------------
+:find_python
+set "PY="
+rem The py launcher (classic installer or the Python install manager)
+for %%c in ("py -3" "py") do (
+    if not defined PY (
+        for /f "delims=" %%p in ('%%~c -c "import sys;print(sys.executable) if sys.version_info>=(3,10) else None" 2^>nul') do set "PY=%%p"
+    )
+)
+if defined PY goto :eof
+rem python.exe on PATH. The Microsoft Store placeholder fails this test.
+for /f "delims=" %%p in ('python -c "import sys;print(sys.executable) if sys.version_info>=(3,10) else None" 2^>nul') do set "PY=%%p"
+if defined PY goto :eof
+rem Standard install folders, newest first. Covers the classic
+rem installer and the Python install manager's pythoncore folders.
+for %%v in (314 313 312 311 310) do (
+    if not defined PY if exist "%LOCALAPPDATA%\Programs\Python\Python%%v\python.exe" set "PY=%LOCALAPPDATA%\Programs\Python\Python%%v\python.exe"
+    if not defined PY if exist "%ProgramFiles%\Python%%v\python.exe" set "PY=%ProgramFiles%\Python%%v\python.exe"
+)
+if defined PY goto :eof
+for %%v in (3.14 3.13 3.12 3.11 3.10) do (
+    if not defined PY if exist "%LOCALAPPDATA%\Python\pythoncore-%%v-64\python.exe" set "PY=%LOCALAPPDATA%\Python\pythoncore-%%v-64\python.exe"
+    if not defined PY if exist "%LOCALAPPDATA%\Python\pythoncore-%%v-arm64\python.exe" set "PY=%LOCALAPPDATA%\Python\pythoncore-%%v-arm64\python.exe"
+)
+goto :eof
+
+:fail
+echo.
+echo Installation did not complete. Scroll up to see what went wrong.
+if not "%CLIPCLAW_NONINTERACTIVE%"=="1" pause
+exit /b 1
+
+:done
+echo.
+if not "%CLIPCLAW_NONINTERACTIVE%"=="1" pause
+exit /b 0
