@@ -29,12 +29,22 @@ class App:
         self.busy = False
 
         root.title(f"ClipClaw {__version__}")
+        self._set_icon()
         root.minsize(620, 520)
         self._build()
         self._apply_option_states()
         self.root.after(POLL_MS, self._poll)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.update_tools()
+
+    def _set_icon(self) -> None:
+        assets = Path(__file__).with_name("assets")
+        try:
+            # Keep references so Tk doesn't garbage-collect the images.
+            self._icons = [tk.PhotoImage(file=str(assets / f"icon-{s}.png")) for s in (256, 48, 32, 16)]
+            self.root.iconphoto(True, *self._icons)
+        except (tk.TclError, OSError):
+            pass
 
     # ------------------------------------------------------------------ UI
 
@@ -335,6 +345,14 @@ def main() -> None:
             from ctypes import windll
 
             windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            pass
+        try:
+            # Without this the taskbar groups the window under python.exe
+            # and shows Python's icon instead of ours.
+            from ctypes import windll
+
+            windll.shell32.SetCurrentProcessExplicitAppUserModelID("ClipClaw.ClipClaw")
         except Exception:
             pass
     root = tk.Tk()

@@ -1,3 +1,5 @@
+<img src="https://raw.githubusercontent.com/CataclysmicClara/clipclaw/main/docs/icon.png" width="96" alt="ClipClaw icon">
+
 # ClipClaw
 
 A small desktop app for downloading videos with [yt-dlp](https://github.com/yt-dlp/yt-dlp). It runs on Windows, macOS and Linux, and every time you open it, it checks for new versions of yt-dlp, ffmpeg, ffprobe and deno and installs any updates.
