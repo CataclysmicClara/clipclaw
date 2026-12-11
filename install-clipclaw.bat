@@ -69,9 +69,13 @@ if errorlevel 1 (
 
 echo.
 echo === Step 3 of 6: ClipClaw ===
+rem PyPI's package index can lag a few minutes behind a new release, so
+rem ask PyPI's JSON API for the newest wheel and install that file
+rem directly. If that lookup fails, fall back to the plain package name.
+if not defined CLIPCLAW_PACKAGE (
+    for /f "delims=" %%u in ('call "!PY!" -c "import json,urllib.request as u; d=json.load(u.urlopen('https://pypi.org/pypi/clipclaw/json', timeout=30)); print([f['url'] for f in d['urls'] if f['packagetype']=='bdist_wheel'][0])" 2^>nul') do set "CLIPCLAW_PACKAGE=clipclaw @ %%u"
+)
 if not defined CLIPCLAW_PACKAGE set "CLIPCLAW_PACKAGE=clipclaw"
-rem --no-cache-dir stops pip reusing a cached copy of PyPI's version list,
-rem which can be up to 10 minutes old and hide a release that just came out.
 "!PY!" -m pipx install --force "!CLIPCLAW_PACKAGE!" --pip-args=--no-cache-dir
 if errorlevel 1 goto fail
 for /f "delims=" %%v in ('call "!PY!" -m pipx runpip clipclaw show clipclaw ^| findstr /b "Version:"') do echo ClipClaw %%v
