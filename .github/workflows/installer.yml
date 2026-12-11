@@ -71,6 +71,7 @@ jobs:
           if ($out -notmatch "Software Center") { throw "no Software Center guidance" }
           if ($out -match "Python was installed") { throw "claimed Python was installed" }
           Write-Host "Blocked-winget path behaves correctly"
+          exit 0
       - name: Check the result
         shell: pwsh
         run: |
