@@ -19,6 +19,7 @@ class Settings:
     convert_1080p50: bool = True
     quality: str = QUALITY_BEST
     vertical: str = VERTICAL_ROTATE
+    feedback_name: str = ""
 
     def __post_init__(self) -> None:
         if not self.output_dir:

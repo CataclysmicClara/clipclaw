@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import getpass
 import os
 import platform
 import urllib.request
@@ -20,15 +21,27 @@ KINDS = {
 }
 
 
+def username() -> str:
+    """The OS login name (on Windows, the Windows username)."""
+    try:
+        name = getpass.getuser()
+    except Exception:
+        name = os.environ.get("USERNAME") or os.environ.get("USER") or ""
+    return name.strip() or "unknown"
+
+
 def system_info() -> str:
     return (
-        f"ClipClaw {__version__} | {platform.system()} {platform.release()} "
+        f"User: {username()} | ClipClaw {__version__} | {platform.system()} {platform.release()} "
         f"({platform.machine()}) | Python {platform.python_version()}"
     )
 
 
-def build_body(text: str) -> bytes:
-    footer = "\n\n---\n" + system_info()
+def build_body(text: str, name: str = "") -> bytes:
+    footer = "\n\n---\n"
+    if name.strip():
+        footer += f"Name: {name.strip()[:100]}\n"
+    footer += system_info()
     body = text.strip().encode("utf-8")
     room = MAX_BYTES - len(footer.encode("utf-8"))
     if len(body) > room:
@@ -36,14 +49,14 @@ def build_body(text: str) -> bytes:
     return body + footer.encode("utf-8")
 
 
-def send(kind: str, text: str) -> None:
+def send(kind: str, text: str, name: str = "") -> None:
     """POST the report. Raises on any failure so the caller can say so."""
     if not text.strip():
         raise ValueError("The message is empty.")
     title, tag = KINDS.get(kind, KINDS["bug"])
     req = urllib.request.Request(
         NTFY_URL,
-        data=build_body(text),
+        data=build_body(text, name),
         method="POST",
         headers={
             "Title": title,
@@ -59,4 +72,4 @@ def send(kind: str, text: str) -> None:
             raise RuntimeError(f"Server answered {resp.status}")
 
 
-__all__ = ["send", "system_info", "build_body", "KINDS"]
+__all__ = ["send", "system_info", "build_body", "username", "KINDS"]

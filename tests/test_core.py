@@ -153,6 +153,9 @@ def test_feedback_body_has_system_info_and_fits():
 
     body = feedback.build_body("Download failed on this link")
     assert body.startswith(b"Download failed on this link")
+    assert b"User: " in body and b"Name:" not in body
+    named = feedback.build_body("Hi", "  Sam  ")
+    assert b"Name: Sam\n" in named and b"User: " in named
     assert b"ClipClaw " in body and b"Python " in body
     long = feedback.build_body("x" * 10000)
     assert len(long) <= feedback.MAX_BYTES and b"[cut off]" in long

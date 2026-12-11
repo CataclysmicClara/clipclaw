@@ -245,20 +245,28 @@ class App:
         text = tk.Text(frame, height=10, wrap="word", undo=True)
         text.grid(row=2, column=0, sticky="nsew")
         text.focus_set()
+
+        name_row = ttk.Frame(frame)
+        name_row.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        name_row.columnconfigure(1, weight=1)
+        ttk.Label(name_row, text="Your name (optional):").grid(row=0, column=0, sticky="w")
+        name_var = tk.StringVar(value=self.settings.feedback_name)
+        ttk.Entry(name_row, textvariable=name_var).grid(row=0, column=1, sticky="ew", padx=(8, 0))
         ttk.Label(
             frame,
-            text="Reports are public. Don't include personal info.",
+            text="Reports are public, and they include your username. Don't add other personal info.",
+            wraplength=440,
             foreground="#9a3412",
-        ).grid(row=4, column=0, sticky="w", pady=(6, 0))
+        ).grid(row=5, column=0, sticky="w", pady=(6, 0))
         ttk.Label(
             frame,
             text=f"Sent with: {feedback.system_info()}",
             foreground="#666",
             wraplength=440,
-        ).grid(row=3, column=0, sticky="w", pady=(6, 0))
+        ).grid(row=4, column=0, sticky="w", pady=(6, 0))
 
         buttons = ttk.Frame(frame)
-        buttons.grid(row=5, column=0, sticky="e", pady=(10, 0))
+        buttons.grid(row=6, column=0, sticky="e", pady=(10, 0))
         send_btn = ttk.Button(buttons, text="Send")
         cancel_btn = ttk.Button(buttons, text="Cancel", command=dlg.destroy)
         cancel_btn.pack(side="right")
@@ -281,10 +289,14 @@ class App:
                 return
             send_btn.configure(state="disabled", text="Sending...")
             chosen = kind.get()
+            name = name_var.get().strip()
+            if name != self.settings.feedback_name:
+                self.settings.feedback_name = name
+                self._save_settings()
 
             def work() -> None:
                 try:
-                    feedback.send(chosen, body)
+                    feedback.send(chosen, body, name)
                     err = None
                 except Exception as exc:
                     err = str(exc) or exc.__class__.__name__
