@@ -80,7 +80,7 @@ jobs:
           import json, os, urllib.request
           from clipclaw import feedback
           feedback.send("bug", "CI test report", "CI")
-          url = os.environ["CLIPCLAW_FEEDBACK_URL"] + "/json?poll=1"
+          url = os.environ["CLIPCLAW_FEEDBACK_URL"] + "/json?poll=1&since=all"
           msgs = [json.loads(l) for l in urllib.request.urlopen(url, timeout=20).read().decode().splitlines() if l.strip()]
           msgs = [m for m in msgs if m.get("event") == "message"]
           print(json.dumps(msgs, indent=1))
