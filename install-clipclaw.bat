@@ -47,11 +47,11 @@ rem winget can fail with a large negative exit code, for example when
 rem Group Policy disables it. "if errorlevel 1" treats negative codes as
 rem success, so compare the exact value instead.
 set "PY_INSTALL_OK="
-winget install --exact --id Python.Python.3.14 --scope user --silent --accept-package-agreements --accept-source-agreements
+call winget install --exact --id Python.Python.3.14 --scope user --silent --accept-package-agreements --accept-source-agreements
 if !errorlevel! equ 0 set "PY_INSTALL_OK=1"
 if not defined PY_INSTALL_OK (
     echo Python 3.14 install did not finish. Trying Python 3.13...
-    winget install --exact --id Python.Python.3.13 --scope user --silent --accept-package-agreements --accept-source-agreements
+    call winget install --exact --id Python.Python.3.13 --scope user --silent --accept-package-agreements --accept-source-agreements
     if !errorlevel! equ 0 set "PY_INSTALL_OK=1"
 )
 rem The new install is not on this window's PATH yet, so look in the
