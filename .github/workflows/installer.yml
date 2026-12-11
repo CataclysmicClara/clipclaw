@@ -13,6 +13,7 @@ jobs:
     runs-on: windows-latest
     env:
       CLIPCLAW_NONINTERACTIVE: "1"
+      CLIPCLAW_DESKTOP_SHORTCUT: "1"
     steps:
       - uses: actions/checkout@v4
       - name: Run install-clipclaw.bat
@@ -20,6 +21,11 @@ jobs:
         run: call install-clipclaw.bat
       - name: Run it again (update path)
         shell: cmd
+        run: call install-clipclaw.bat
+      - name: Run it with this checkout instead of the PyPI release
+        shell: cmd
+        env:
+          CLIPCLAW_PACKAGE: ${{ github.workspace }}
         run: call install-clipclaw.bat
       - name: Check the result
         shell: pwsh
@@ -33,7 +39,14 @@ jobs:
           foreach ($t in "yt-dlp", "ffmpeg", "ffprobe", "deno") {
             if (-not (Test-Path "$tools\$t.exe")) { throw "$t.exe missing from $tools" }
           }
-          $lnk = Join-Path ([Environment]::GetFolderPath("Programs")) "ClipClaw.lnk"
-          if (-not (Test-Path $lnk)) { throw "Start menu shortcut missing" }
+          $shell = New-Object -ComObject WScript.Shell
+          foreach ($folder in "Programs", "Desktop") {
+            $lnk = Join-Path ([Environment]::GetFolderPath($folder)) "ClipClaw.lnk"
+            if (-not (Test-Path $lnk)) { throw "$folder shortcut missing" }
+            $sc = $shell.CreateShortcut($lnk)
+            Write-Host "$folder shortcut -> $($sc.TargetPath), icon $($sc.IconLocation)"
+            if (-not (Test-Path $sc.TargetPath)) { throw "$folder shortcut target missing" }
+            if ($sc.IconLocation -notlike "*icon.ico,0") { throw "$folder shortcut has no claw icon" }
+          }
           & "$tools\yt-dlp.exe" --version
           Write-Host "Installer check passed"

@@ -7,10 +7,11 @@ rem  2. Installs pipx
 rem  3. Installs (or updates) ClipClaw with pipx
 rem  4. Adds pipx's app folder to your user PATH
 rem  5. Downloads yt-dlp, ffmpeg, ffprobe and deno (about 150 MB)
-rem  6. Adds ClipClaw to the Start menu
+rem  6. Adds ClipClaw to the Start menu, and to the desktop if you want
 rem
 rem  No admin rights needed. Safe to run again to update ClipClaw.
-rem  Set CLIPCLAW_NONINTERACTIVE=1 to skip the prompts (used by CI).
+rem  Set CLIPCLAW_NONINTERACTIVE=1 to skip the prompts (used by CI), and
+rem  CLIPCLAW_DESKTOP_SHORTCUT=1 with it to still get a desktop shortcut.
 rem ============================================================
 setlocal EnableExtensions EnableDelayedExpansion
 title ClipClaw installer
@@ -68,7 +69,8 @@ if errorlevel 1 (
 
 echo.
 echo === Step 3 of 6: ClipClaw ===
-"!PY!" -m pipx install --force clipclaw
+if not defined CLIPCLAW_PACKAGE set "CLIPCLAW_PACKAGE=clipclaw"
+"!PY!" -m pipx install --force "!CLIPCLAW_PACKAGE!"
 if errorlevel 1 goto fail
 
 echo.
@@ -94,15 +96,31 @@ if not exist "!CCPY!" (
 )
 
 echo.
-echo === Step 6 of 6: Start menu shortcut ===
+echo === Step 6 of 6: Shortcuts ===
 set "CCEXE="
 if defined PIPX_BIN if exist "!PIPX_BIN!\clipclaw.exe" set "CCEXE=!PIPX_BIN!\clipclaw.exe"
-if defined CCEXE (
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "$s = (New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath('Programs') + '\ClipClaw.lnk'); $s.TargetPath = $env:CCEXE; $s.WorkingDirectory = $env:USERPROFILE; $s.Description = 'Download videos with yt-dlp'; $s.Save()"
-    if errorlevel 1 (echo Could not create the shortcut. You can still run clipclaw from a terminal.) else (echo Added ClipClaw to the Start menu.)
-) else (
+if not defined CCEXE (
     echo Skipped: clipclaw.exe was not found in the pipx folder.
+    goto shortcuts_done
 )
+rem The claw icon ships inside the package (ClipClaw 0.1.2 and later).
+set "CCICO="
+if exist "!CCPY!" (
+    for /f "delims=" %%i in ('call "!CCPY!" -c "import clipclaw, os; print(os.path.join(os.path.dirname(clipclaw.__file__), 'assets', 'icon.ico'))"') do set "CCICO=%%i"
+)
+if defined CCICO if not exist "!CCICO!" set "CCICO="
+
+call :make_shortcut Programs "the Start menu"
+
+set "WANT_DESKTOP=N"
+if "%CLIPCLAW_NONINTERACTIVE%"=="1" (
+    if "%CLIPCLAW_DESKTOP_SHORTCUT%"=="1" set "WANT_DESKTOP=Y"
+) else (
+    choice /c YN /m "Create a desktop shortcut"
+    if not errorlevel 2 set "WANT_DESKTOP=Y"
+)
+if "!WANT_DESKTOP!"=="Y" call :make_shortcut Desktop "your desktop"
+:shortcuts_done
 
 where clipclaw >nul 2>nul
 if errorlevel 1 (
@@ -150,6 +168,13 @@ for %%v in (3.14 3.13 3.12 3.11 3.10) do (
     if not defined PY if exist "%LOCALAPPDATA%\Python\pythoncore-%%v-64\python.exe" set "PY=%LOCALAPPDATA%\Python\pythoncore-%%v-64\python.exe"
     if not defined PY if exist "%LOCALAPPDATA%\Python\pythoncore-%%v-arm64\python.exe" set "PY=%LOCALAPPDATA%\Python\pythoncore-%%v-arm64\python.exe"
 )
+goto :eof
+
+:make_shortcut
+rem  %1 = special folder name for GetFolderPath, %2 = description
+set "SC_FOLDER=%~1"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$s = (New-Object -ComObject WScript.Shell).CreateShortcut([Environment]::GetFolderPath($env:SC_FOLDER) + '\ClipClaw.lnk'); $s.TargetPath = $env:CCEXE; $s.WorkingDirectory = $env:USERPROFILE; $s.Description = 'Download videos with yt-dlp'; if ($env:CCICO) { $s.IconLocation = $env:CCICO + ',0' }; $s.Save()"
+if errorlevel 1 (echo Could not add a shortcut to %~2.) else (echo Added a ClipClaw shortcut to %~2.)
 goto :eof
 
 :fail
