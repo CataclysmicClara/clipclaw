@@ -13,8 +13,7 @@ yt_dlp = pytest.importorskip("yt_dlp")
 ROOT = Path(__file__).parent.parent
 PLUGIN = ROOT / "src/clipclaw/ytdlp_plugins/clipclaw/yt_dlp_plugins/extractor/clipclaw_newscorpau.py"
 FIXTURE = (Path(__file__).parent / "fixtures/ntnews_video_page.html").read_text(encoding="utf-8")
-URL = ("https://www.ntnews.com.au/news/northern-territory/"
-       "lightning-strikes-tree-in-virginia-northern-territory/video/52a893e868dad91b09fa0ba77fc35105")
+URL = "https://www.ntnews.com.au/news/test/test-video/video/52a893e868dad91b09fa0ba77fc35105"
 
 
 def _ie_class():
@@ -50,7 +49,7 @@ def test_video_page_maps_to_brightcove():
         "https://players.brightcove.net/5348771529001/default_default/index.html?videoId=6408056781112"
     )
     assert res["id"] == "6408056781112"
-    assert res["title"] == "Lightning strikes tree in Virginia, Northern Territory"
+    assert res["title"] == "Test video headline"
 
 
 def test_embed_attribute_fallback():

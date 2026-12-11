@@ -247,13 +247,18 @@ class App:
         text.focus_set()
         ttk.Label(
             frame,
+            text="Reports are public. Don't include personal info.",
+            foreground="#9a3412",
+        ).grid(row=4, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(
+            frame,
             text=f"Sent with: {feedback.system_info()}",
             foreground="#666",
             wraplength=440,
         ).grid(row=3, column=0, sticky="w", pady=(6, 0))
 
         buttons = ttk.Frame(frame)
-        buttons.grid(row=4, column=0, sticky="e", pady=(10, 0))
+        buttons.grid(row=5, column=0, sticky="e", pady=(10, 0))
         send_btn = ttk.Button(buttons, text="Send")
         cancel_btn = ttk.Button(buttons, text="Cancel", command=dlg.destroy)
         cancel_btn.pack(side="right")

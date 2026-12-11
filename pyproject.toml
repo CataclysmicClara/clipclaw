@@ -23,6 +23,11 @@ classifiers = [
     "Topic :: Multimedia :: Video",
 ]
 
+[project.urls]
+Homepage = "https://github.com/CataclysmicClara/clipclaw"
+Source = "https://github.com/CataclysmicClara/clipclaw"
+Issues = "https://github.com/CataclysmicClara/clipclaw/issues"
+
 [project.optional-dependencies]
 test = ["pytest>=7", "yt-dlp"]
 

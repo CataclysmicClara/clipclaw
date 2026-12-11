@@ -4,6 +4,8 @@
 
 A small desktop app for downloading videos with [yt-dlp](https://github.com/yt-dlp/yt-dlp). It runs on Windows, macOS and Linux, and every time you open it, it checks for new versions of yt-dlp, ffmpeg, ffprobe and deno and installs any updates.
 
+Only download videos you have the right to download. Respect each site's terms and copyright law where you live.
+
 ## Install
 
 **Windows, easiest:** download [install-clipclaw.bat](https://github.com/CataclysmicClara/clipclaw/raw/main/install-clipclaw.bat) and double-click it. It installs Python if you don't have it, then pipx and ClipClaw, sets up your PATH, downloads the tools and adds a Start menu shortcut. Run it again any time to update ClipClaw.
@@ -72,7 +74,7 @@ If you're offline when the app opens, it keeps using the copies it already has. 
 
 ## Reporting bugs and requesting features
 
-Press **Bugs / feature requests** at the bottom of the window, pick Bug or Feature request, type your message and press Send. ClipClaw adds its version, your operating system and your Python version, and nothing else.
+Press **Bugs / feature requests** at the bottom of the window, pick Bug or Feature request, type your message and press Send. ClipClaw adds its version, your operating system and your Python version, and nothing else. Reports go to a public ntfy.sh topic, so don't include personal info.
 
 ## Updating the app itself
 
