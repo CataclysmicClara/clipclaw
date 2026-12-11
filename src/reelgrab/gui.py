@@ -1,0 +1,346 @@
+"""Tkinter window. Tkinter ships with Python, so the app has no GUI dependency."""
+
+from __future__ import annotations
+
+import os
+import queue
+import subprocess
+import sys
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+from typing import List, Optional
+
+from . import __version__, paths, settings as settings_mod, tools as tools_mod
+from .downloader import Cancelled, Job, Tools, find_tools
+from .settings import QUALITY_BEST, QUALITY_MP4, VERTICAL_PILLARBOX, VERTICAL_ROTATE
+
+POLL_MS = 80
+
+
+class App:
+    def __init__(self, root: tk.Tk) -> None:
+        self.root = root
+        self.settings = settings_mod.load()
+        self.events: "queue.Queue[tuple]" = queue.Queue()
+        self.tools: Optional[Tools] = None
+        self.job: Optional[Job] = None
+        self.busy = False
+
+        root.title(f"reelgrab {__version__}")
+        root.minsize(620, 520)
+        self._build()
+        self._apply_option_states()
+        self.root.after(POLL_MS, self._poll)
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.update_tools()
+
+    # ------------------------------------------------------------------ UI
+
+    def _build(self) -> None:
+        pad = {"padx": 10, "pady": 4}
+        main = ttk.Frame(self.root, padding=10)
+        main.pack(fill="both", expand=True)
+        main.columnconfigure(0, weight=1)
+
+        # Tools
+        tools_box = ttk.LabelFrame(main, text="Tools", padding=8)
+        tools_box.grid(row=0, column=0, sticky="ew", **pad)
+        tools_box.columnconfigure(1, weight=1)
+        self.tool_labels = {}
+        for i, name in enumerate(tools_mod.TOOLS):
+            ttk.Label(tools_box, text=name, width=9).grid(row=i, column=0, sticky="w")
+            lbl = ttk.Label(tools_box, text="Checking...", foreground="#666")
+            lbl.grid(row=i, column=1, sticky="w")
+            self.tool_labels[name] = lbl
+        self.update_btn = ttk.Button(tools_box, text="Check for updates", command=self.update_tools)
+        self.update_btn.grid(row=0, column=2, rowspan=2, sticky="ne")
+
+        # URLs
+        url_box = ttk.LabelFrame(main, text="Video links (one per line)", padding=8)
+        url_box.grid(row=1, column=0, sticky="ew", **pad)
+        url_box.columnconfigure(0, weight=1)
+        self.url_text = tk.Text(url_box, height=3, wrap="none", undo=True)
+        self.url_text.grid(row=0, column=0, sticky="ew")
+        ttk.Button(url_box, text="Paste", command=self._paste).grid(row=0, column=1, sticky="n", padx=(6, 0))
+
+        # Output folder
+        out_box = ttk.LabelFrame(main, text="Save to", padding=8)
+        out_box.grid(row=2, column=0, sticky="ew", **pad)
+        out_box.columnconfigure(0, weight=1)
+        self.out_var = tk.StringVar(value=self.settings.output_dir)
+        ttk.Entry(out_box, textvariable=self.out_var).grid(row=0, column=0, sticky="ew")
+        ttk.Button(out_box, text="Browse...", command=self._browse).grid(row=0, column=1, padx=(6, 0))
+        ttk.Button(out_box, text="Open", command=self._open_folder).grid(row=0, column=2, padx=(6, 0))
+
+        # Options
+        opt_box = ttk.LabelFrame(main, text="Options", padding=8)
+        opt_box.grid(row=3, column=0, sticky="ew", **pad)
+        self.convert_var = tk.BooleanVar(value=self.settings.convert_1080p50)
+        self.quality_var = tk.StringVar(value=self.settings.quality)
+        self.vertical_var = tk.StringVar(value=self.settings.vertical)
+
+        ttk.Checkbutton(
+            opt_box,
+            text="Convert to 1080p50 (MP4)",
+            variable=self.convert_var,
+            command=self._on_option_change,
+        ).grid(row=0, column=0, columnspan=3, sticky="w")
+
+        ttk.Label(opt_box, text="Vertical videos:").grid(row=1, column=0, sticky="w", padx=(22, 8))
+        self.rotate_rb = ttk.Radiobutton(
+            opt_box, text="Rotate to fill the frame", value=VERTICAL_ROTATE,
+            variable=self.vertical_var, command=self._on_option_change,
+        )
+        self.rotate_rb.grid(row=1, column=1, sticky="w")
+        self.pillar_rb = ttk.Radiobutton(
+            opt_box, text="Pillarbox (black bars)", value=VERTICAL_PILLARBOX,
+            variable=self.vertical_var, command=self._on_option_change,
+        )
+        self.pillar_rb.grid(row=1, column=2, sticky="w", padx=(10, 0))
+
+        ttk.Label(opt_box, text="Without conversion:").grid(row=2, column=0, sticky="w", pady=(6, 0))
+        self.best_rb = ttk.Radiobutton(
+            opt_box, text="Highest quality available", value=QUALITY_BEST,
+            variable=self.quality_var, command=self._on_option_change,
+        )
+        self.best_rb.grid(row=2, column=1, sticky="w", pady=(6, 0))
+        self.mp4_rb = ttk.Radiobutton(
+            opt_box, text="Highest available MP4", value=QUALITY_MP4,
+            variable=self.quality_var, command=self._on_option_change,
+        )
+        self.mp4_rb.grid(row=2, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
+
+        # Actions and progress
+        act = ttk.Frame(main)
+        act.grid(row=4, column=0, sticky="ew", **pad)
+        act.columnconfigure(2, weight=1)
+        self.download_btn = ttk.Button(act, text="Download", command=self.start_download, state="disabled")
+        self.download_btn.grid(row=0, column=0)
+        self.cancel_btn = ttk.Button(act, text="Cancel", command=self.cancel, state="disabled")
+        self.cancel_btn.grid(row=0, column=1, padx=(6, 0))
+        self.progress = ttk.Progressbar(act, mode="determinate", maximum=100)
+        self.progress.grid(row=0, column=2, sticky="ew", padx=(10, 0))
+        self.status_var = tk.StringVar(value="Updating tools...")
+        ttk.Label(main, textvariable=self.status_var).grid(row=5, column=0, sticky="w", padx=10)
+
+        # Log
+        log_box = ttk.Frame(main)
+        log_box.grid(row=6, column=0, sticky="nsew", **pad)
+        main.rowconfigure(6, weight=1)
+        log_box.columnconfigure(0, weight=1)
+        log_box.rowconfigure(0, weight=1)
+        self.log_text = tk.Text(log_box, height=8, state="disabled", wrap="word", font="TkFixedFont")
+        self.log_text.grid(row=0, column=0, sticky="nsew")
+        scroll = ttk.Scrollbar(log_box, command=self.log_text.yview)
+        scroll.grid(row=0, column=1, sticky="ns")
+        self.log_text["yscrollcommand"] = scroll.set
+
+    def _apply_option_states(self) -> None:
+        converting = self.convert_var.get()
+        for rb in (self.rotate_rb, self.pillar_rb):
+            rb.state(["!disabled"] if converting else ["disabled"])
+        for rb in (self.best_rb, self.mp4_rb):
+            rb.state(["disabled"] if converting else ["!disabled"])
+
+    def _on_option_change(self) -> None:
+        self._apply_option_states()
+        self._save_settings()
+
+    def _save_settings(self) -> None:
+        self.settings.output_dir = self.out_var.get().strip() or str(paths.default_download_dir())
+        self.settings.convert_1080p50 = self.convert_var.get()
+        self.settings.quality = self.quality_var.get()
+        self.settings.vertical = self.vertical_var.get()
+        try:
+            settings_mod.save(self.settings)
+        except OSError as exc:
+            self._log(f"Could not save settings: {exc}")
+
+    # -------------------------------------------------------------- helpers
+
+    def _log(self, msg: str) -> None:
+        self.log_text.configure(state="normal")
+        self.log_text.insert("end", msg + "\n")
+        self.log_text.see("end")
+        self.log_text.configure(state="disabled")
+
+    def _paste(self) -> None:
+        try:
+            text = self.root.clipboard_get()
+        except tk.TclError:
+            return
+        current = self.url_text.get("1.0", "end").strip()
+        self.url_text.insert("end", ("\n" if current else "") + text.strip())
+
+    def _browse(self) -> None:
+        folder = filedialog.askdirectory(initialdir=self.out_var.get() or str(Path.home()))
+        if folder:
+            self.out_var.set(folder)
+            self._save_settings()
+
+    def _open_folder(self) -> None:
+        folder = Path(self.out_var.get()).expanduser()
+        if not folder.is_dir():
+            return
+        sysname = paths.system()
+        if sysname == "windows":
+            os.startfile(str(folder))  # type: ignore[attr-defined]
+        elif sysname == "macos":
+            subprocess.Popen(["open", str(folder)])
+        else:
+            subprocess.Popen(["xdg-open", str(folder)])
+
+    def _set_busy(self, busy: bool) -> None:
+        self.busy = busy
+        ready = self.tools is not None
+        self.download_btn.configure(state="disabled" if busy or not ready else "normal")
+        self.cancel_btn.configure(state="normal" if busy and self.job else "disabled")
+        self.update_btn.configure(state="disabled" if busy else "normal")
+
+    # ---------------------------------------------------------- tool update
+
+    def update_tools(self) -> None:
+        self._set_busy(True)
+        self.status_var.set("Checking for tool updates...")
+        self.progress.configure(mode="indeterminate")
+        self.progress.start(12)
+        for lbl in self.tool_labels.values():
+            lbl.configure(text="Checking...", foreground="#666")
+
+        def work() -> None:
+            def prog(label: str, done: int, total: int) -> None:
+                self.events.put(("tool_progress", label, done, total))
+
+            try:
+                result = tools_mod.update_all(log=lambda m: self.events.put(("log", m)), progress=prog)
+                self.events.put(("tools_done", result))
+            except Exception as exc:  # defensive: never leave the UI stuck
+                self.events.put(("log", f"Tool update failed: {exc}"))
+                self.events.put(("tools_done", None))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_tools(self, result: Optional[tools_mod.UpdateResult]) -> None:
+        colours = {"ok": "#1a7f37", "updated": "#1a7f37", "system": "#9a6700", "error": "#9a6700", "missing": "#cf222e"}
+        if result:
+            for name, lbl in self.tool_labels.items():
+                st = result.tools.get(name)
+                if not st:
+                    lbl.configure(text="Unknown", foreground="#cf222e")
+                    continue
+                text = f"{st.version or 'version unknown'}  ({st.message})" if st.path else st.message
+                lbl.configure(text=text, foreground=colours.get(st.state, "#000"))
+        self.tools = find_tools()
+        self.progress.stop()
+        self.progress.configure(mode="determinate", value=0)
+        if self.tools:
+            self.status_var.set("Ready")
+        else:
+            self.status_var.set("yt-dlp, ffmpeg or ffprobe is missing. Check your connection and try again.")
+        self._set_busy(False)
+
+    # ------------------------------------------------------------- download
+
+    def start_download(self) -> None:
+        urls = [u.strip() for u in self.url_text.get("1.0", "end").splitlines() if u.strip()]
+        if not urls:
+            messagebox.showinfo("reelgrab", "Paste a video link first.")
+            return
+        if not self.tools:
+            return
+        self._save_settings()
+        snapshot = settings_mod.Settings(**vars(self.settings))
+        self.job = Job(
+            self.tools,
+            snapshot,
+            log=lambda m: self.events.put(("log", m)),
+            progress=lambda label, pct: self.events.put(("progress", label, pct)),
+        )
+        self._set_busy(True)
+        self.progress.configure(value=0)
+        job = self.job
+
+        def work() -> None:
+            done: List[Path] = []
+            failed = 0
+            for i, url in enumerate(urls, 1):
+                self.events.put(("status", f"[{i}/{len(urls)}] Starting..."))
+                try:
+                    done += job.run(url)
+                except Cancelled:
+                    self.events.put(("log", "Cancelled."))
+                    break
+                except Exception as exc:
+                    failed += 1
+                    self.events.put(("log", f"Failed: {exc}"))
+            self.events.put(("download_done", done, failed))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def cancel(self) -> None:
+        if self.job:
+            self.job.cancel()
+            self.status_var.set("Cancelling...")
+
+    # ------------------------------------------------------------ event loop
+
+    def _poll(self) -> None:
+        try:
+            while True:
+                event = self.events.get_nowait()
+                kind = event[0]
+                if kind == "log":
+                    self._log(event[1])
+                elif kind == "status":
+                    self.status_var.set(event[1])
+                elif kind == "progress":
+                    _, label, pct = event
+                    self.progress.configure(value=pct)
+                    self.status_var.set(f"{label}  {pct:.0f}%")
+                elif kind == "tool_progress":
+                    _, label, done, total = event
+                    mb = done / 1_048_576
+                    if total:
+                        self.status_var.set(f"Downloading {label}: {mb:.1f} of {total / 1_048_576:.1f} MB")
+                    else:
+                        self.status_var.set(f"Downloading {label}: {mb:.1f} MB")
+                elif kind == "tools_done":
+                    self._show_tools(event[1])
+                elif kind == "download_done":
+                    _, done, failed = event
+                    for f in done:
+                        self._log(f"Saved {f}")
+                    msg = f"Finished: {len(done)} saved"
+                    if failed:
+                        msg += f", {failed} failed (see log)"
+                    self.status_var.set(msg)
+                    self.job = None
+                    self._set_busy(False)
+        except queue.Empty:
+            pass
+        self.root.after(POLL_MS, self._poll)
+
+    def _on_close(self) -> None:
+        if self.job:
+            self.job.cancel()
+        self._save_settings()
+        self.root.destroy()
+
+
+def main() -> None:
+    if sys.platform.startswith("win"):
+        try:
+            from ctypes import windll
+
+            windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            pass
+    root = tk.Tk()
+    App(root)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

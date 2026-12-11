@@ -1,0 +1,89 @@
+# reelgrab
+
+A small desktop app for downloading videos with [yt-dlp](https://github.com/yt-dlp/yt-dlp). It runs on Windows, macOS and Linux, and every time you open it, it checks for new versions of yt-dlp, ffmpeg, ffprobe and deno and installs any updates.
+
+## Install
+
+You need Python 3.9 or newer.
+
+```
+pipx install reelgrab
+```
+
+or
+
+```
+pip install reelgrab
+```
+
+Then run `reelgrab` (or `python -m reelgrab`).
+
+The first launch downloads about 150 MB of tools, so give it a minute. Later launches only check for updates, which takes a few seconds.
+
+**Linux:** tkinter isn't always installed with Python. If you get `No module named tkinter`, install it with your package manager, for example `sudo apt install python3-tk` on Debian or Ubuntu, or `sudo dnf install python3-tkinter` on Fedora.
+
+## Using it
+
+1. Paste one or more video links, one per line.
+2. Pick a folder to save to.
+3. Choose your options and press **Download**.
+
+### Options
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| Convert to 1080p50 (MP4) | On | Downloads the best stream up to 1080p and re-encodes it to 1920x1080 at 50 fps, H.264 video with AAC audio. Videos that aren't 16:9 get black bars instead of being cropped or stretched. |
+| Vertical videos: Rotate | Selected | Only applies when converting. Turns portrait videos 90 degrees clockwise so they fill the landscape frame. |
+| Vertical videos: Pillarbox | | Keeps portrait videos upright in the middle of the frame with black bars on both sides. |
+| Highest quality available | Selected | Only applies when conversion is off. Gets the best video and audio streams, whatever the format. This is often WebM or MKV. |
+| Highest available MP4 | | Only applies when conversion is off. Gets the best MP4 stream. If a site has no MP4, it downloads the best format and remuxes it to MP4. |
+
+Your settings are saved and come back next time you open the app.
+
+A note on 50 fps: sources at 25 or 50 fps convert cleanly. A 30 or 60 fps source has frames duplicated or dropped to reach 50, which can look slightly uneven on smooth pans.
+
+## Where the tools come from
+
+All tools are downloaded from their official release channels over HTTPS and checked against the published SHA-256 checksums where one exists.
+
+| Tool | Windows and Linux | macOS |
+| --- | --- | --- |
+| yt-dlp | [yt-dlp releases](https://github.com/yt-dlp/yt-dlp/releases) | same |
+| deno | [deno releases](https://github.com/denoland/deno/releases) | same |
+| ffmpeg, ffprobe | [yt-dlp/FFmpeg-Builds](https://github.com/yt-dlp/FFmpeg-Builds) | [Martin Riedl's build server](https://ffmpeg.martin-riedl.de) |
+
+deno is there because yt-dlp now needs a JavaScript runtime to download from YouTube.
+
+They're installed in your user folder, not system-wide:
+
+- Windows: `%LOCALAPPDATA%\reelgrab\bin`
+- macOS: `~/Library/Application Support/reelgrab/bin`
+- Linux: `~/.local/share/reelgrab/bin`
+
+If you're offline when the app opens, it keeps using the copies it already has. On platforms with no official build (for example 32-bit ARM Linux), it uses whatever is on your `PATH`.
+
+## Updating the app itself
+
+```
+pipx upgrade reelgrab
+```
+
+## Development
+
+```
+pip install -e ".[test]"
+pytest
+python tests/smoke.py   # downloads the real tools and converts a test clip
+```
+
+### Releasing
+
+1. Bump `__version__` in `src/reelgrab/__init__.py`.
+2. Create a GitHub release with a tag like `v0.1.1`.
+3. The `Publish to PyPI` workflow builds and uploads it using PyPI trusted publishing.
+
+One-time setup: on pypi.org, go to Your account > Publishing and add a pending publisher with project `reelgrab`, your GitHub repo, workflow `publish.yml` and environment `pypi`.
+
+## License
+
+MIT. The downloaded tools have their own licenses. The ffmpeg builds are GPL.

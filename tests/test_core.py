@@ -1,0 +1,111 @@
+from pathlib import Path
+
+import pytest
+
+from reelgrab import tools
+from reelgrab.downloader import (
+    FORMAT_BEST,
+    FORMAT_CONVERT,
+    FORMAT_MP4,
+    Tools,
+    VideoInfo,
+    build_ytdlp_command,
+    converted_name,
+    video_filter,
+)
+from reelgrab.settings import Settings
+
+PLATFORMS = [
+    ("windows", "x64"),
+    ("windows", "arm64"),
+    ("macos", "x64"),
+    ("macos", "arm64"),
+    ("linux", "x64"),
+    ("linux", "arm64"),
+]
+
+
+@pytest.mark.parametrize("sysname,cpu", PLATFORMS)
+def test_every_main_platform_gets_all_tools(sysname, cpu):
+    provided = set()
+    for pkg in tools.packages_for(sysname, cpu):
+        provided.update(pkg.provides)
+        assert pkg.url.startswith("https://")
+    assert provided == set(tools.TOOLS)
+
+
+def test_unknown_platform_gets_nothing():
+    assert tools.packages_for("linux", "armv7l") == []
+
+
+def test_parse_checksum_sums_file():
+    text = "aaa\n" + "a" * 64 + "  other.zip\n" + "b" * 64 + " *wanted.zip\n"
+    assert tools.parse_checksum(text, "wanted.zip") == "b" * 64
+
+
+def test_parse_checksum_bare_hash():
+    assert tools.parse_checksum("C" * 64 + "\n", "x.zip") == "c" * 64
+
+
+def test_parse_checksum_missing():
+    assert tools.parse_checksum("a" * 64 + "  other.zip\n" + "b" * 64 + "  b.zip", "x.zip") is None
+
+
+def test_version_key_pins_tag():
+    pkg = tools.packages_for("linux", "x64")[0]
+    chain = [
+        pkg.url,
+        "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06/yt-dlp_linux",
+        "https://release-assets.githubusercontent.com/x/y?sig=1#etag",
+    ]
+    assert tools.version_key(pkg, chain).endswith("/2026.12.06/yt-dlp_linux")
+
+
+def test_version_key_ffmpeg_uses_final_url_without_query():
+    pkg = [p for p in tools.packages_for("linux", "x64") if p.key == "ffmpeg"][0]
+    chain = [pkg.url, "https://release-assets.githubusercontent.com/a/uuid-1?sig=abc#0xETAG"]
+    assert tools.version_key(pkg, chain) == "https://release-assets.githubusercontent.com/a/uuid-1#0xETAG"
+
+
+def _tools():
+    return Tools(Path("/b/yt-dlp"), Path("/b/ffmpeg"), Path("/b/ffprobe"), Path("/b/deno"))
+
+
+def test_ytdlp_command_modes(tmp_path):
+    convert = build_ytdlp_command(_tools(), "U", Settings(output_dir=str(tmp_path)), tmp_path, tmp_path / "f")
+    assert FORMAT_CONVERT in convert and "res:1080,fps" in convert
+    assert convert[-2:] == ["--", "U"]
+    assert "deno:/b/deno" in convert or any(a.startswith("deno:") for a in convert)
+
+    best = build_ytdlp_command(
+        _tools(), "U", Settings(output_dir=str(tmp_path), convert_1080p50=False), tmp_path, tmp_path / "f"
+    )
+    assert FORMAT_BEST in best and "mp4" not in best
+
+    mp4 = build_ytdlp_command(
+        _tools(), "U", Settings(output_dir=str(tmp_path), convert_1080p50=False, quality="mp4"),
+        tmp_path, tmp_path / "f",
+    )
+    assert FORMAT_MP4 in mp4 and "--merge-output-format" in mp4
+
+
+def test_filters():
+    landscape = VideoInfo(1280, 720, 10, True)
+    vertical = VideoInfo(1080, 1920, 10, True)
+    assert "transpose" not in video_filter(landscape, "rotate")
+    assert video_filter(vertical, "rotate").startswith("transpose=clock,")
+    assert "transpose" not in video_filter(vertical, "pillarbox")
+    for f in (video_filter(landscape, "rotate"), video_filter(vertical, "pillarbox")):
+        assert "fps=50" in f and "pad=1920:1080" in f
+
+
+def test_defaults():
+    s = Settings(output_dir="x")
+    assert s.convert_1080p50 is True
+    assert s.quality == "best"
+    assert s.vertical == "rotate"
+    assert Settings(output_dir="x", quality="junk").quality == "best"
+
+
+def test_converted_name():
+    assert converted_name(Path("/x/My clip [abc].webm")) == "My clip [abc] [1080p50].mp4"
