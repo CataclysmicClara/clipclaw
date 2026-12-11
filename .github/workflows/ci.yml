@@ -30,7 +30,7 @@ jobs:
       - name: Download tools and convert a test clip
         run: python tests/smoke.py
       - name: Import the GUI module
-        run: python -c "import reelgrab.gui"
+        run: python -c "import clipclaw.gui"
 
   build:
     runs-on: ubuntu-latest

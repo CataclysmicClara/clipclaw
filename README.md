@@ -1,4 +1,4 @@
-# reelgrab
+# ClipClaw
 
 A small desktop app for downloading videos with [yt-dlp](https://github.com/yt-dlp/yt-dlp). It runs on Windows, macOS and Linux, and every time you open it, it checks for new versions of yt-dlp, ffmpeg, ffprobe and deno and installs any updates.
 
@@ -7,16 +7,16 @@ A small desktop app for downloading videos with [yt-dlp](https://github.com/yt-d
 You need Python 3.9 or newer.
 
 ```
-pipx install reelgrab
+pipx install clipclaw
 ```
 
 or
 
 ```
-pip install reelgrab
+pip install clipclaw
 ```
 
-Then run `reelgrab` (or `python -m reelgrab`).
+Then run `clipclaw` (or `python -m clipclaw`).
 
 The first launch downloads about 150 MB of tools, so give it a minute. Later launches only check for updates, which takes a few seconds.
 
@@ -56,16 +56,16 @@ deno is there because yt-dlp now needs a JavaScript runtime to download from You
 
 They're installed in your user folder, not system-wide:
 
-- Windows: `%LOCALAPPDATA%\reelgrab\bin`
-- macOS: `~/Library/Application Support/reelgrab/bin`
-- Linux: `~/.local/share/reelgrab/bin`
+- Windows: `%LOCALAPPDATA%\clipclaw\bin`
+- macOS: `~/Library/Application Support/clipclaw/bin`
+- Linux: `~/.local/share/clipclaw/bin`
 
 If you're offline when the app opens, it keeps using the copies it already has. On platforms with no official build (for example 32-bit ARM Linux), it uses whatever is on your `PATH`.
 
 ## Updating the app itself
 
 ```
-pipx upgrade reelgrab
+pipx upgrade clipclaw
 ```
 
 ## Development
@@ -78,11 +78,11 @@ python tests/smoke.py   # downloads the real tools and converts a test clip
 
 ### Releasing
 
-1. Bump `__version__` in `src/reelgrab/__init__.py`.
+1. Bump `__version__` in `src/clipclaw/__init__.py`.
 2. Create a GitHub release with a tag like `v0.1.1`.
 3. The `Publish to PyPI` workflow builds and uploads it using PyPI trusted publishing.
 
-One-time setup: on pypi.org, go to Your account > Publishing and add a pending publisher with project `reelgrab`, your GitHub repo, workflow `publish.yml` and environment `pypi`.
+One-time setup: on pypi.org, go to Your account > Publishing and add a pending publisher with project `clipclaw`, your GitHub repo, workflow `publish.yml` and environment `pypi`.
 
 ## License
 

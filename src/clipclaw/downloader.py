@@ -261,7 +261,7 @@ class Job:
     def run(self, url: str) -> List[Path]:
         out_dir = Path(self.settings.output_dir).expanduser()
         out_dir.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix=".reelgrab-", dir=out_dir) as tmp:
+        with tempfile.TemporaryDirectory(prefix=".clipclaw-", dir=out_dir) as tmp:
             tmpdir = Path(tmp)
             paths_file = tmpdir / "files.txt"
             # When converting, download into the temp folder so only the

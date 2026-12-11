@@ -3,7 +3,7 @@ name: Publish to PyPI
 # Runs when you publish a GitHub release. Uses PyPI trusted publishing, so no
 # API token is stored in the repo. One-time setup on pypi.org:
 #   Your account > Publishing > Add a pending publisher
-#   Project: reelgrab, Workflow: publish.yml, Environment: pypi
+#   Project: clipclaw, Workflow: publish.yml, Environment: pypi
 
 on:
   release:

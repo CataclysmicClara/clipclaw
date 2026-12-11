@@ -39,7 +39,7 @@ from . import __version__, paths
 
 TOOLS = ("yt-dlp", "ffmpeg", "ffprobe", "deno")
 
-USER_AGENT = f"reelgrab/{__version__} (+https://pypi.org/project/reelgrab/)"
+USER_AGENT = f"clipclaw/{__version__} (+https://pypi.org/project/clipclaw/)"
 TIMEOUT = 30
 
 Log = Callable[[str], None]
@@ -531,7 +531,7 @@ def _install(
 
     # Download the exact URL we resolved so the file matches the checksum.
     url = chain[1].split("#")[0] if pkg.pin_first_hop and len(chain) > 1 else pkg.url
-    with tempfile.TemporaryDirectory(prefix="reelgrab-", dir=bindir.parent) as tmp:
+    with tempfile.TemporaryDirectory(prefix="clipclaw-", dir=bindir.parent) as tmp:
         tmpdir = Path(tmp)
         archive = tmpdir / "download"
         actual = download(url, archive, pkg.key, progress)

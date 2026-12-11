@@ -3,7 +3,7 @@ requires = ["hatchling>=1.24"]
 build-backend = "hatchling.build"
 
 [project]
-name = "reelgrab"
+name = "clipclaw"
 dynamic = ["version"]
 description = "A small cross-platform GUI for yt-dlp that keeps yt-dlp, ffmpeg, ffprobe and deno up to date"
 readme = "README.md"
@@ -27,13 +27,13 @@ classifiers = [
 test = ["pytest>=7"]
 
 [project.gui-scripts]
-reelgrab = "reelgrab.gui:main"
+clipclaw = "clipclaw.gui:main"
 
 [tool.hatch.version]
-path = "src/reelgrab/__init__.py"
+path = "src/clipclaw/__init__.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/reelgrab"]
+packages = ["src/clipclaw"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -7,7 +7,7 @@ import platform
 import sys
 from pathlib import Path
 
-APP_NAME = "reelgrab"
+APP_NAME = "clipclaw"
 
 
 def system() -> str:
@@ -31,7 +31,7 @@ def arch() -> str:
 
 def data_dir() -> Path:
     """Where downloaded tools live."""
-    override = os.environ.get("REELGRAB_DATA_DIR")
+    override = os.environ.get("CLIPCLAW_DATA_DIR")
     if override:
         return Path(override)
     sysname = system()
@@ -46,7 +46,7 @@ def data_dir() -> Path:
 
 def config_dir() -> Path:
     """Where settings.json lives."""
-    override = os.environ.get("REELGRAB_CONFIG_DIR")
+    override = os.environ.get("CLIPCLAW_CONFIG_DIR")
     if override:
         return Path(override)
     sysname = system()

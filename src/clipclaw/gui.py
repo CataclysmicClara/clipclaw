@@ -28,7 +28,7 @@ class App:
         self.job: Optional[Job] = None
         self.busy = False
 
-        root.title(f"reelgrab {__version__}")
+        root.title(f"ClipClaw {__version__}")
         root.minsize(620, 520)
         self._build()
         self._apply_option_states()
@@ -246,7 +246,7 @@ class App:
     def start_download(self) -> None:
         urls = [u.strip() for u in self.url_text.get("1.0", "end").splitlines() if u.strip()]
         if not urls:
-            messagebox.showinfo("reelgrab", "Paste a video link first.")
+            messagebox.showinfo("ClipClaw", "Paste a video link first.")
             return
         if not self.tools:
             return

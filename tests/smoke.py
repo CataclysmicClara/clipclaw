@@ -16,11 +16,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-work = Path(tempfile.mkdtemp(prefix="reelgrab-smoke-"))
-os.environ["REELGRAB_DATA_DIR"] = str(work / "data")
+work = Path(tempfile.mkdtemp(prefix="clipclaw-smoke-"))
+os.environ["CLIPCLAW_DATA_DIR"] = str(work / "data")
 
-from reelgrab import tools  # noqa: E402
-from reelgrab.downloader import build_ffmpeg_command, probe  # noqa: E402
+from clipclaw import tools  # noqa: E402
+from clipclaw.downloader import build_ffmpeg_command, probe  # noqa: E402
 
 first = tools.update_all()
 for name, st in first.tools.items():

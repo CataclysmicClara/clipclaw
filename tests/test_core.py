@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from reelgrab import tools
-from reelgrab.downloader import (
+from clipclaw import tools
+from clipclaw.downloader import (
     FORMAT_BEST,
     FORMAT_CONVERT,
     FORMAT_MP4,
@@ -13,7 +13,7 @@ from reelgrab.downloader import (
     converted_name,
     video_filter,
 )
-from reelgrab.settings import Settings
+from clipclaw.settings import Settings
 
 PLATFORMS = [
     ("windows", "x64"),
