@@ -72,6 +72,33 @@ jobs:
           if ($out -match "Python was installed") { throw "claimed Python was installed" }
           Write-Host "Blocked-winget path behaves correctly"
           exit 0
+      - name: Python launcher with no Python behind it
+        shell: pwsh
+        run: |
+          # Fake py and python that print "Python 3 not found" like a launcher
+          # with nothing installed, plus a winget blocked by Group Policy.
+          $fake = Join-Path $env:RUNNER_TEMP "fakepy"
+          New-Item -ItemType Directory -Force $fake | Out-Null
+          Set-Content -Path "$fake\py.cmd" -Value "@echo Python 3 not found"
+          Set-Content -Path "$fake\python.cmd" -Value "@echo Python 3 not found"
+          Set-Content -Path "$fake\winget.cmd" -Value "@echo This operation is disabled by Group Policy: Enable Windows Package Manager`r`n@exit /b -1978335231"
+          $clean = ($env:PATH -split ';' | Where-Object { $_ -and $_ -notmatch 'Python' }) -join ';'
+          $env:PATH = "$fake;$clean"
+          # Point the standard install folders somewhere empty.
+          $empty = Join-Path $env:RUNNER_TEMP "empty"
+          New-Item -ItemType Directory -Force $empty | Out-Null
+          $env:LOCALAPPDATA = $empty
+          $env:ProgramFiles = $empty
+          $out = cmd /c "install-clipclaw.bat" 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          if ($code -eq 0) { throw "installer should have failed" }
+          if ($out -match "Using Python") { throw "treated launcher text as a Python path" }
+          if ($out -match "tkinter") { throw "wrongly blamed tkinter" }
+          if ($out -notmatch "The Python install failed") { throw "did not reach the winget failure path" }
+          if ($out -notmatch "Software Center") { throw "no Software Center guidance" }
+          Write-Host "Fake launcher path behaves correctly"
+          exit 0
       - name: Check the result
         shell: pwsh
         run: |
