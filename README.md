@@ -4,7 +4,7 @@ A small desktop app for downloading videos with [yt-dlp](https://github.com/yt-d
 
 ## Install
 
-You need Python 3.9 or newer.
+You need Python 3.10 or newer.
 
 ```
 pipx install clipclaw

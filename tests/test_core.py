@@ -47,6 +47,11 @@ def test_parse_checksum_bare_hash():
     assert tools.parse_checksum("C" * 64 + "\n", "x.zip") == "c" * 64
 
 
+def test_parse_checksum_powershell():
+    text = "\r\nAlgorithm : SHA256\r\nHash      : " + "E" * 64 + "\r\nPath      : C:\\a\\deno.zip\r\n"
+    assert tools.parse_checksum(text, "deno-x86_64-pc-windows-msvc.zip") == "e" * 64
+
+
 def test_parse_checksum_missing():
     assert tools.parse_checksum("a" * 64 + "  other.zip\n" + "b" * 64 + "  b.zip", "x.zip") is None
 

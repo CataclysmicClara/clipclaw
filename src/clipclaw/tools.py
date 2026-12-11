@@ -240,7 +240,15 @@ def resolve_redirects(url: str, max_hops: int = 8) -> List[str]:
     current = url
     for _ in range(max_hops):
         try:
-            resp = opener.open(_request(current, "HEAD"), timeout=TIMEOUT)
+            try:
+                resp = opener.open(_request(current, "HEAD"), timeout=TIMEOUT)
+            except urllib.error.HTTPError as head_err:
+                if head_err.code in (301, 302, 303, 307, 308):
+                    raise
+                # Some servers only redirect on GET (the macOS ffmpeg build
+                # server answers HEAD with 404). Retry with GET; the body is
+                # never read past the headers.
+                resp = opener.open(_request(current, "GET"), timeout=TIMEOUT)
         except urllib.error.HTTPError as err:
             if err.code in (301, 302, 303, 307, 308) and err.headers.get("Location"):
                 current = urllib.parse.urljoin(current, err.headers["Location"])
@@ -314,7 +322,8 @@ def expected_checksum(pkg: Package, chain: List[str]) -> Optional[str]:
 def parse_checksum(text: str, filename: str) -> Optional[str]:
     """Find the SHA-256 for filename in a sums file.
 
-    Handles 'HASH  name', 'HASH *name' and a file that holds a bare hash.
+    Handles 'HASH  name', 'HASH *name', a bare hash and PowerShell's
+    Get-FileHash output.
     """
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     for line in lines:
@@ -322,10 +331,11 @@ def parse_checksum(text: str, filename: str) -> Optional[str]:
         if len(parts) >= 2 and parts[-1].lstrip("*") == filename:
             if re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
                 return parts[0].lower()
-    if len(lines) == 1:
-        match = re.match(r"([0-9a-fA-F]{64})\b", lines[0])
-        if match:
-            return match.group(1).lower()
+    # A file for a single download: a bare hash, or PowerShell's
+    # Get-FileHash list output (deno's Windows builds use that).
+    hashes = set(h.lower() for h in re.findall(r"\b[0-9a-fA-F]{64}\b", text))
+    if len(hashes) == 1:
+        return hashes.pop()
     return None
 
 

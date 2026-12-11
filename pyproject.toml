@@ -9,7 +9,7 @@ description = "A small cross-platform GUI for yt-dlp that keeps yt-dlp, ffmpeg, 
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = ["certifi"]
 keywords = ["yt-dlp", "video", "downloader", "ffmpeg", "gui"]
 classifiers = [
