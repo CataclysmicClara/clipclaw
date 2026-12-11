@@ -17,6 +17,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Use the release tag as the version
+        # The tag (v1.2.3) decides the version on PyPI, so the code's
+        # __version__ can't get out of step with the release.
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "Publishing version $VERSION"
+          sed -i "s/^__version__ = .*/__version__ = \"$VERSION\"/" src/clipclaw/__init__.py
+          grep __version__ src/clipclaw/__init__.py
       - run: python -m pip install build
       - run: python -m build
       - uses: actions/upload-artifact@v4
@@ -35,4 +43,16 @@ jobs:
         with:
           name: dist
           path: dist/
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      # Sigstore attestations depend on sigstore.dev, which has had outages
+      # (two releases failed with "500 from transparency log"). Try with
+      # attestations first, and publish without them if that fails.
+      - name: Publish with attestations
+        id: signed
+        continue-on-error: true
+        uses: pypa/gh-action-pypi-publish@release/v1
+      - name: Publish without attestations (fallback)
+        if: steps.signed.outcome == 'failure'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          attestations: false
+          skip-existing: true

@@ -92,9 +92,9 @@ python tests/smoke.py   # downloads the real tools and converts a test clip
 
 ### Releasing
 
-1. Bump `__version__` in `src/clipclaw/__init__.py`.
-2. Create a GitHub release with a tag like `v0.1.1`.
-3. The `Publish to PyPI` workflow builds and uploads it using PyPI trusted publishing.
+1. Create a GitHub release with a new tag like `v0.1.9`. The tag sets the version on PyPI.
+2. The `Publish to PyPI` workflow builds and uploads it using PyPI trusted publishing.
+3. Optionally bump `__version__` in `src/clipclaw/__init__.py` to match, so local builds show the right number.
 
 One-time setup: on pypi.org, go to Your account > Publishing and add a pending publisher with project `clipclaw`, your GitHub repo, workflow `publish.yml` and environment `pypi`.
 
