@@ -32,6 +32,8 @@ FORMAT_MP4 = "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b"
 
 TARGET_W, TARGET_H, TARGET_FPS = 1920, 1080, 50
 
+PLUGIN_DIR = Path(__file__).with_name("ytdlp_plugins")
+
 Log = Callable[[str], None]
 Progress = Callable[[str, float], None]  # (stage label, percent 0-100)
 
@@ -80,6 +82,10 @@ def build_ytdlp_command(
     ]
     if tools.deno:
         cmd += ["--js-runtimes", f"deno:{tools.deno}"]
+    # Our own extractors (for sites yt-dlp doesn't handle yet) ship as a
+    # yt-dlp plugin folder inside this package.
+    if PLUGIN_DIR.is_dir():
+        cmd += ["--plugin-dirs", str(PLUGIN_DIR)]
     if settings.convert_1080p50:
         cmd += ["-f", FORMAT_CONVERT, "-S", SORT_CONVERT, "--merge-output-format", "mkv"]
     elif settings.quality == QUALITY_MP4:

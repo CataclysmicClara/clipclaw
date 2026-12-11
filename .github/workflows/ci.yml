@@ -32,6 +32,35 @@ jobs:
       - name: Import the GUI module
         run: python -c "import clipclaw.gui"
 
+  site-check:
+    # Live check of the bundled News Corp AU extractor. Allowed to fail,
+    # because the site or Brightcove may block GitHub's US runners.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e .
+      - name: Resolve an NT News video
+        run: |
+          python - <<'PY'
+          import subprocess
+          from clipclaw import tools
+          from clipclaw.downloader import PLUGIN_DIR
+          r = tools.update_all()
+          ytdlp = r.tools["yt-dlp"].path
+          url = ("https://www.ntnews.com.au/news/northern-territory/"
+                 "lightning-strikes-tree-in-virginia-northern-territory/video/52a893e868dad91b09fa0ba77fc35105#video")
+          out = subprocess.run([str(ytdlp), "--ignore-config", "--plugin-dirs", str(PLUGIN_DIR), "-v",
+                                "--simulate", "--print", "%(extractor)s | %(id)s | %(title)s | %(width)sx%(height)s", url],
+                               capture_output=True, text=True)
+          print(out.stdout)
+          print("\n".join(l for l in out.stderr.splitlines() if not l.startswith("[debug] ")))
+          raise SystemExit(out.returncode)
+          PY
+
   build:
     runs-on: ubuntu-latest
     steps:

@@ -44,6 +44,10 @@ The first launch downloads about 150 MB of tools, so give it a minute. Later lau
 
 Your settings are saved and come back next time you open the app.
 
+### Extra sites
+
+ClipClaw works with every site yt-dlp supports. It also bundles a yt-dlp plugin for News Corp Australia sites, such as NT News, news.com.au, the Herald Sun and The Daily Telegraph. Their video pages build the player with JavaScript, so yt-dlp can't find the video on its own. Paywalled videos still need a subscription.
+
 A note on 50 fps: sources at 25 or 50 fps convert cleanly. A 30 or 60 fps source has frames duplicated or dropped to reach 50, which can look slightly uneven on smooth pans.
 
 ## Where the tools come from
