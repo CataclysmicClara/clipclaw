@@ -12,7 +12,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import List, Optional
 
-from . import __version__, paths, selfupdate, settings as settings_mod, tools as tools_mod
+from . import __version__, feedback, paths, selfupdate, settings as settings_mod, tools as tools_mod
 from .downloader import Cancelled, Job, Tools, find_tools
 from .settings import QUALITY_BEST, QUALITY_MP4, VERTICAL_PILLARBOX, VERTICAL_ROTATE
 
@@ -149,6 +149,11 @@ class App:
         scroll.grid(row=0, column=1, sticky="ns")
         self.log_text["yscrollcommand"] = scroll.set
 
+        # Bottom bar
+        bottom = ttk.Frame(main)
+        bottom.grid(row=7, column=0, sticky="ew", padx=10, pady=(2, 0))
+        ttk.Button(bottom, text="Bugs / feature requests", command=self.open_feedback).pack(side="right")
+
     def _apply_option_states(self) -> None:
         converting = self.convert_var.get()
         for rb in (self.rotate_rb, self.pillar_rb):
@@ -213,6 +218,77 @@ class App:
         self.download_btn.configure(state="disabled" if busy or not ready else "normal")
         self.cancel_btn.configure(state="normal" if busy and self.job else "disabled")
         self.update_btn.configure(state="disabled" if busy else "normal")
+
+    # ------------------------------------------------------------ feedback
+
+    def open_feedback(self) -> None:
+        dlg = tk.Toplevel(self.root)
+        dlg.title("Bugs / feature requests")
+        dlg.transient(self.root)
+        dlg.minsize(420, 300)
+        frame = ttk.Frame(dlg, padding=14)
+        frame.pack(fill="both", expand=True)
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(2, weight=1)
+
+        kind = tk.StringVar(value="bug")
+        kinds = ttk.Frame(frame)
+        kinds.grid(row=0, column=0, sticky="w")
+        ttk.Radiobutton(kinds, text="Bug", value="bug", variable=kind).pack(side="left")
+        ttk.Radiobutton(kinds, text="Feature request", value="feature", variable=kind).pack(side="left", padx=(12, 0))
+
+        ttk.Label(
+            frame,
+            text="What happened, or what would you like? Include the video link if it's about a download.",
+            wraplength=440,
+        ).grid(row=1, column=0, sticky="w", pady=(8, 4))
+        text = tk.Text(frame, height=10, wrap="word", undo=True)
+        text.grid(row=2, column=0, sticky="nsew")
+        text.focus_set()
+        ttk.Label(
+            frame,
+            text=f"Sent with: {feedback.system_info()}",
+            foreground="#666",
+            wraplength=440,
+        ).grid(row=3, column=0, sticky="w", pady=(6, 0))
+
+        buttons = ttk.Frame(frame)
+        buttons.grid(row=4, column=0, sticky="e", pady=(10, 0))
+        send_btn = ttk.Button(buttons, text="Send")
+        cancel_btn = ttk.Button(buttons, text="Cancel", command=dlg.destroy)
+        cancel_btn.pack(side="right")
+        send_btn.pack(side="right", padx=(0, 8))
+
+        def done(error: Optional[str]) -> None:
+            if not dlg.winfo_exists():
+                return
+            if error:
+                send_btn.configure(state="normal", text="Send")
+                messagebox.showerror("ClipClaw", f"Couldn't send your message: {error}", parent=dlg)
+            else:
+                messagebox.showinfo("ClipClaw", "Thanks! Your message was sent.", parent=dlg)
+                dlg.destroy()
+
+        def send() -> None:
+            body = text.get("1.0", "end").strip()
+            if not body:
+                messagebox.showinfo("ClipClaw", "Type a message first.", parent=dlg)
+                return
+            send_btn.configure(state="disabled", text="Sending...")
+            chosen = kind.get()
+
+            def work() -> None:
+                try:
+                    feedback.send(chosen, body)
+                    err = None
+                except Exception as exc:
+                    err = str(exc) or exc.__class__.__name__
+                self.root.after(0, lambda: done(err))
+
+            threading.Thread(target=work, daemon=True).start()
+
+        send_btn.configure(command=send)
+        dlg.bind("<Escape>", lambda e: dlg.destroy())
 
     # ----------------------------------------------------- ClipClaw update
 

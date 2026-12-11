@@ -146,3 +146,20 @@ def test_installer_is_bundled_in_source_tree():
     from pathlib import Path
 
     assert (Path(__file__).parent.parent / "install-clipclaw.bat").is_file()
+
+
+def test_feedback_body_has_system_info_and_fits():
+    from clipclaw import feedback
+
+    body = feedback.build_body("Download failed on this link")
+    assert body.startswith(b"Download failed on this link")
+    assert b"ClipClaw " in body and b"Python " in body
+    long = feedback.build_body("x" * 10000)
+    assert len(long) <= feedback.MAX_BYTES and b"[cut off]" in long
+
+
+def test_feedback_rejects_empty():
+    from clipclaw import feedback
+
+    with pytest.raises(ValueError):
+        feedback.send("bug", "   ")

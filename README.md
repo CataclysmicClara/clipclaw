@@ -70,6 +70,10 @@ They're installed in your user folder, not system-wide:
 
 If you're offline when the app opens, it keeps using the copies it already has. On platforms with no official build (for example 32-bit ARM Linux), it uses whatever is on your `PATH`.
 
+## Reporting bugs and requesting features
+
+Press **Bugs / feature requests** at the bottom of the window, pick Bug or Feature request, type your message and press Send. ClipClaw adds its version, your operating system and your Python version, and nothing else.
+
 ## Updating the app itself
 
 ClipClaw checks PyPI for a newer version of itself when it opens. If there is one, you can choose **Update** or stay on your current version. On Windows, Update closes ClipClaw and runs the installer in a new window. On macOS and Linux, it upgrades with pip and restarts the app. If you're offline, it skips the check without a message.
