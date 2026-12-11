@@ -79,7 +79,17 @@ jobs:
           python - <<'PY'
           import json, os, urllib.request
           from clipclaw import feedback
+          import time
+          orig = json.loads
+          seen = []
+          def spy(raw, *a, **k):
+              seen.append(raw)
+              return orig(raw, *a, **k)
+          feedback.json.loads = spy
           feedback.send("bug", "CI test report", "CI")
+          feedback.json.loads = orig
+          print("publish answer:", seen[:1])
+          time.sleep(3)
           url = os.environ["CLIPCLAW_FEEDBACK_URL"] + "/json?poll=1&since=all"
           msgs = [json.loads(l) for l in urllib.request.urlopen(url, timeout=20).read().decode().splitlines() if l.strip()]
           msgs = [m for m in msgs if m.get("event") == "message"]
