@@ -70,8 +70,11 @@ if errorlevel 1 (
 echo.
 echo === Step 3 of 6: ClipClaw ===
 if not defined CLIPCLAW_PACKAGE set "CLIPCLAW_PACKAGE=clipclaw"
-"!PY!" -m pipx install --force "!CLIPCLAW_PACKAGE!"
+rem --no-cache-dir stops pip reusing a cached copy of PyPI's version list,
+rem which can be up to 10 minutes old and hide a release that just came out.
+"!PY!" -m pipx install --force "!CLIPCLAW_PACKAGE!" --pip-args=--no-cache-dir
 if errorlevel 1 goto fail
+for /f "delims=" %%v in ('call "!PY!" -m pipx runpip clipclaw show clipclaw ^| findstr /b "Version:"') do echo ClipClaw %%v
 
 echo.
 echo === Step 4 of 6: PATH ===

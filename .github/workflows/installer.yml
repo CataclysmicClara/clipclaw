@@ -22,6 +22,13 @@ jobs:
       - name: Run it again (update path)
         shell: cmd
         run: call install-clipclaw.bat
+      - name: Check it installed the latest release
+        shell: pwsh
+        run: |
+          $latest = (Invoke-RestMethod https://pypi.org/pypi/clipclaw/json).info.version
+          $got = ((python -m pipx runpip clipclaw show clipclaw) | Select-String '^Version:').ToString().Split(':')[1].Trim()
+          Write-Host "PyPI latest $latest, installed $got"
+          if ($got -ne $latest) { throw "installer gave $got, expected $latest" }
       - name: Run it with this checkout instead of the PyPI release
         shell: cmd
         env:
@@ -32,6 +39,8 @@ jobs:
         run: |
           # Runners preset PIPX_BIN_DIR, so ask pipx where it put the app.
           $bin = (python -m pipx environment --value PIPX_BIN_DIR).Trim()
+          $latest = (Invoke-RestMethod https://pypi.org/pypi/clipclaw/json).info.version
+          Write-Host "Latest on PyPI: $latest"
           if (-not (Test-Path "$bin\clipclaw.exe")) { throw "clipclaw.exe missing from $bin" }
           $fullPath = [Environment]::GetEnvironmentVariable("Path", "User") + ";" + [Environment]::GetEnvironmentVariable("Path", "Machine")
           if ($fullPath -notlike "*$bin*") { throw "pipx bin folder $bin not on PATH: $fullPath" }
