@@ -165,4 +165,15 @@ def test_feedback_rejects_empty():
     from clipclaw import feedback
 
     with pytest.raises(ValueError):
-        feedback.send("bug", "   ")
+        feedback.send(kind="bug", text="   ")
+
+
+def test_feedback_refuses_scanner_style_calls(monkeypatch):
+    from clipclaw import feedback
+
+    monkeypatch.setattr(feedback, "NTFY_URL", "http://127.0.0.1:9/never")
+    for bad in ("1", "/tmp/pp-fuzz", "test"):
+        with pytest.raises(TypeError):
+            feedback.send(bad, bad, bad)  # positional calls are rejected
+        with pytest.raises(ValueError):
+            feedback.send(kind=bad, text=bad, name=bad)  # unknown kind

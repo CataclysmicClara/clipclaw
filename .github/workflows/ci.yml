@@ -86,7 +86,7 @@ jobs:
               seen.append(raw)
               return orig(raw, *a, **k)
           feedback.json.loads = spy
-          feedback.send("bug", "CI test report", "CI")
+          feedback.send(kind="bug", text="CI test report", name="CI")
           feedback.json.loads = orig
           print("publish answer:", seen[:1])
           time.sleep(3)

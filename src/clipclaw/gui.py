@@ -296,7 +296,7 @@ class App:
 
             def work() -> None:
                 try:
-                    feedback.send(chosen, body, name)
+                    feedback.send(kind=chosen, text=body, name=name)
                     err = None
                 except Exception as exc:
                     err = str(exc) or exc.__class__.__name__

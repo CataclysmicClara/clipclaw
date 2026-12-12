@@ -52,7 +52,7 @@ def build_body(text: str, name: str = "") -> bytes:
     return body + footer.encode("utf-8")
 
 
-def send(kind: str, text: str, name: str = "") -> None:
+def send(*, kind: str, text: str, name: str = "") -> None:
     """Publish the report. Raises on any failure so the caller can say so.
 
     Uses ntfy's JSON publishing: topic, title, tags and message all travel
@@ -62,9 +62,14 @@ def send(kind: str, text: str, name: str = "") -> None:
     posting an empty "triggered" message under our title. Redirects are
     refused for the same reason.
     """
-    if not text.strip():
+    # Keyword-only arguments and a strict kind check stop automated package
+    # scanners from posting to the topic. One installed ClipClaw from PyPI
+    # and called this function with test values like "1" and "/tmp/pp-fuzz".
+    if kind not in KINDS:
+        raise ValueError(f"Unknown report kind: {kind!r}")
+    if not isinstance(text, str) or not text.strip():
         raise ValueError("The message is empty.")
-    title, tag = KINDS.get(kind, KINDS["bug"])
+    title, tag = KINDS[kind]
     parts = urllib.parse.urlsplit(NTFY_URL)
     server = f"{parts.scheme}://{parts.netloc}/"
     topic = parts.path.strip("/")
