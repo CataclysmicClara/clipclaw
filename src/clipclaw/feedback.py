@@ -9,6 +9,7 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 from . import __version__
 
@@ -40,19 +41,49 @@ def system_info() -> str:
     )
 
 
-def build_body(text: str, name: str = "") -> bytes:
+def scrub_log(log: str) -> str:
+    """Hide the home folder (it usually holds the login name) in paths."""
+    home = str(Path.home())
+    if home and len(home) > 3:
+        log = log.replace(home, "~")
+    return log.strip()
+
+
+def build_body(text: str, name: str = "", log: str = "") -> bytes:
+    """Message, then as much of the log as fits (newest lines kept), then
+    the sender line. ntfy turns anything over 4096 bytes into a file
+    attachment, so the whole thing stays under MAX_BYTES."""
     footer = "\n\n---\n"
     if name.strip():
         footer += f"Name: {name.strip()[:100]}\n"
     footer += system_info()
+    footer_b = footer.encode("utf-8")
     body = text.strip().encode("utf-8")
-    room = MAX_BYTES - len(footer.encode("utf-8"))
+    room = MAX_BYTES - len(footer_b)
     if len(body) > room:
         body = body[: room - 20].decode("utf-8", "ignore").encode("utf-8") + " [cut off]".encode()
-    return body + footer.encode("utf-8")
+    log = scrub_log(log) if log else ""
+    if log:
+        header = "\n\n--- Log ---\n".encode("utf-8")
+        log_room = room - len(body) - len(header)
+        lines = log.splitlines()
+        kept: list = []
+        size = 0
+        for line in reversed(lines):
+            n = len(line.encode("utf-8")) + 1
+            if size + n > log_room - 40:
+                break
+            kept.append(line)
+            size += n
+        if kept:
+            kept.reverse()
+            if len(kept) < len(lines):
+                kept.insert(0, f"[{len(lines) - len(kept)} earlier lines left out]")
+            body += header + "\n".join(kept).encode("utf-8")
+    return body + footer_b
 
 
-def send(*, kind: str, text: str, name: str = "") -> None:
+def send(*, kind: str, text: str, name: str = "", log: str = "") -> None:
     """Publish the report. Raises on any failure so the caller can say so.
 
     Uses ntfy's JSON publishing: topic, title, tags and message all travel
@@ -73,7 +104,7 @@ def send(*, kind: str, text: str, name: str = "") -> None:
     parts = urllib.parse.urlsplit(NTFY_URL)
     server = f"{parts.scheme}://{parts.netloc}/"
     topic = parts.path.strip("/")
-    message = build_body(text, name).decode("utf-8")
+    message = build_body(text, name, log).decode("utf-8")
     payload = json.dumps(
         {"topic": topic, "title": title, "tags": [tag], "message": message}
     ).encode("utf-8")

@@ -74,7 +74,7 @@ If you're offline when the app opens, it keeps using the copies it already has. 
 
 ## Reporting bugs and requesting features
 
-Press **Bugs / feature requests** at the bottom of the window, pick Bug or Feature request, type your message and press Send. ClipClaw adds your username (the Windows username on Windows), its version, your operating system and your Python version. You can also add your name, which is optional. Reports go to a public ntfy.sh topic, so don't include personal info.
+Press **Bugs / feature requests** at the bottom of the window, pick Bug or Feature request, type your message and press Send. ClipClaw adds your username (the Windows username on Windows), its version, your operating system and your Python version. You can also add your name, which is optional. "Include the log of this session" is ticked by default and adds the newest lines of the log box (video links and file names, with your home folder shown as ~), trimmed to fit. Reports go to a public ntfy.sh topic, so don't include personal info.
 
 ## Updating the app itself
 

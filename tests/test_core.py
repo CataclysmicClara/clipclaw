@@ -177,3 +177,20 @@ def test_feedback_refuses_scanner_style_calls(monkeypatch):
             feedback.send(bad, bad, bad)  # positional calls are rejected
         with pytest.raises(ValueError):
             feedback.send(kind=bad, text=bad, name=bad)  # unknown kind
+
+
+def test_feedback_log_is_trimmed_and_scrubbed():
+    from pathlib import Path
+    from clipclaw import feedback
+
+    home = str(Path.home())
+    log = "\n".join(f"line {i} saved to {home}/Downloads/clip{i}.mp4" for i in range(500))
+    body = feedback.build_body("It broke", "Sam", log)
+    assert len(body) <= feedback.MAX_BYTES
+    text = body.decode()
+    assert text.startswith("It broke\n\n--- Log ---\n[")
+    assert "line 499 saved to ~/Downloads/clip499.mp4" in text  # newest kept
+    assert "line 0 " not in text and "earlier lines left out" in text
+    assert home not in text
+    assert text.rstrip().splitlines()[-1].startswith("User: ")
+    assert "--- Log ---" not in feedback.build_body("Hi", "", "").decode()

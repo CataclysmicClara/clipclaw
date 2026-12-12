@@ -248,6 +248,17 @@ class App:
 
         name_row = ttk.Frame(frame)
         name_row.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+
+        include_log = tk.BooleanVar(value=True)
+        has_log = bool(self.log_text.get("1.0", "end").strip())
+        log_cb = ttk.Checkbutton(
+            frame,
+            text="Include the log of this session (video links and file names)",
+            variable=include_log,
+        )
+        log_cb.grid(row=4, column=0, sticky="w", pady=(6, 0))
+        if not has_log:
+            log_cb.state(["disabled"])
         name_row.columnconfigure(1, weight=1)
         ttk.Label(name_row, text="Your name (optional):").grid(row=0, column=0, sticky="w")
         name_var = tk.StringVar(value=self.settings.feedback_name)
@@ -257,16 +268,16 @@ class App:
             text="Reports are public, and they include your username. Don't add other personal info.",
             wraplength=440,
             foreground="#9a3412",
-        ).grid(row=5, column=0, sticky="w", pady=(6, 0))
+        ).grid(row=6, column=0, sticky="w", pady=(6, 0))
         ttk.Label(
             frame,
             text=f"Sent with: {feedback.system_info()}",
             foreground="#666",
             wraplength=440,
-        ).grid(row=4, column=0, sticky="w", pady=(6, 0))
+        ).grid(row=5, column=0, sticky="w", pady=(6, 0))
 
         buttons = ttk.Frame(frame)
-        buttons.grid(row=6, column=0, sticky="e", pady=(10, 0))
+        buttons.grid(row=7, column=0, sticky="e", pady=(10, 0))
         send_btn = ttk.Button(buttons, text="Send")
         cancel_btn = ttk.Button(buttons, text="Cancel", command=dlg.destroy)
         cancel_btn.pack(side="right")
@@ -289,6 +300,7 @@ class App:
                 return
             send_btn.configure(state="disabled", text="Sending...")
             chosen = kind.get()
+            log = self.log_text.get("1.0", "end") if include_log.get() else ""
             name = name_var.get().strip()
             if name != self.settings.feedback_name:
                 self.settings.feedback_name = name
@@ -296,7 +308,7 @@ class App:
 
             def work() -> None:
                 try:
-                    feedback.send(kind=chosen, text=body, name=name)
+                    feedback.send(kind=chosen, text=body, name=name, log=log)
                     err = None
                 except Exception as exc:
                     err = str(exc) or exc.__class__.__name__
