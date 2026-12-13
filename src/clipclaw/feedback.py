@@ -23,7 +23,7 @@ MAX_BYTES = 3800
 # Only the matching private key, kept by the developer, can read them.
 # It's safe to publish: it can lock reports but can't unlock them.
 # Empty means reports are sent unencrypted.
-BUILTIN_PUBLIC_KEY = ""
+BUILTIN_PUBLIC_KEY = "YUeaUssGcQdSGj3XOC8Di0TmCjaOzacfD+nA+02QX2Q="
 REPORT_PUBLIC_KEY = os.environ.get("CLIPCLAW_REPORT_PUBLIC_KEY", BUILTIN_PUBLIC_KEY).strip()
 
 KINDS = {
