@@ -10,7 +10,7 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
-dependencies = ["certifi"]
+dependencies = ["certifi", "pynacl>=1.5"]
 keywords = ["yt-dlp", "video", "downloader", "ffmpeg", "gui"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -33,6 +33,10 @@ test = ["pytest>=7", "yt-dlp"]
 
 [project.gui-scripts]
 clipclaw = "clipclaw.gui:main"
+
+[project.scripts]
+clipclaw-keys = "clipclaw.reportkeys:keys_main"
+clipclaw-decrypt = "clipclaw.reportkeys:decrypt_main"
 
 [tool.hatch.version]
 path = "src/clipclaw/__init__.py"

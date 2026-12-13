@@ -63,7 +63,8 @@ jobs:
 
   ntfy-check:
     # Publishes a report to a throwaway topic (not the real reports topic)
-    # and reads it back, to prove the JSON publish format works on ntfy.sh.
+    # and reads it back, to prove the JSON publish format and encryption
+    # work on ntfy.sh.
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
@@ -86,7 +87,10 @@ jobs:
               seen.append(raw)
               return orig(raw, *a, **k)
           feedback.json.loads = spy
-          feedback.send(kind="bug", text="CI test report", name="CI")
+          from clipclaw import reportcrypto
+          priv, pub = reportcrypto.generate_keypair()  # throwaway CI key
+          feedback.REPORT_PUBLIC_KEY = pub
+          feedback.send(kind="bug", text="CI test report", name="CI", log="CI log line")
           feedback.json.loads = orig
           print("publish answer:", seen[:1])
           time.sleep(3)
@@ -97,8 +101,11 @@ jobs:
           assert len(msgs) == 1, msgs
           m = msgs[0]
           assert m["title"] == "ClipClaw bug report" and m["tags"] == ["bug"], m
-          assert m["message"].startswith("CI test report") and "Name: CI" in m["message"], m
-          assert "triggered" not in m["message"], m
+          assert m["message"].startswith("Name: CI\n-----BEGIN CLIPCLAW REPORT v1 "), m
+          assert "CI test report" not in m["message"] and "CI log line" not in m["message"], m
+          inner = reportcrypto.decrypt(m["message"], [priv])
+          print("decrypted:\n" + inner)
+          assert inner.startswith("CI test report") and "CI log line" in inner, inner
           print("ntfy JSON publish OK")
           PY
 

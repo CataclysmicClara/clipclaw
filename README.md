@@ -74,7 +74,26 @@ If you're offline when the app opens, it keeps using the copies it already has. 
 
 ## Reporting bugs and requesting features
 
-Press **Bugs / feature requests** at the bottom of the window, pick Bug or Feature request, type your message and press Send. ClipClaw adds your username (the Windows username on Windows), its version, your operating system and your Python version. You can also add your name, which is optional. "Include the log of this session" is ticked by default and adds the newest lines of the log box (video links and file names, with your home folder shown as ~), trimmed to fit. Reports go to a public ntfy.sh topic, so don't include personal info.
+Press **Bugs / feature requests** at the bottom of the window, pick Bug or Feature request, type your message and press Send. ClipClaw adds your username (the Windows username on Windows), its version, your operating system and your Python version. You can also add your name, which is optional. "Include the log of this session" is ticked by default and adds the newest lines of the log box (video links and file names, with your home folder shown as ~), trimmed to fit. Reports go to a public ntfy.sh topic. Only the report's title and the name you typed can be read there. Your message, the log, your username and the system details are encrypted, and only the developer can read them.
+
+### Reading encrypted reports (developer)
+
+Reports are locked with a public key built into ClipClaw (`BUILTIN_PUBLIC_KEY` in `src/clipclaw/feedback.py`). The matching private key stays on your own computer.
+
+One-time setup:
+
+1. Run `clipclaw-keys new`. It saves your private key to `~/clipclaw-reports.key` and prints the public key and its key ID.
+2. Back up the key file, for example in your password manager. If you lose it, reports locked with its public key can never be read. Never commit it or share it.
+3. Paste the public key into `BUILTIN_PUBLIC_KEY` and release a new version. The public key is safe to publish.
+
+To read reports:
+
+- `clipclaw-decrypt` fetches the topic (ntfy keeps messages for about 12 hours) and prints each report decrypted.
+- `clipclaw-decrypt --paste` decrypts a report you copied from the ntfy app or web page.
+- `clipclaw-decrypt saved.txt` decrypts every report in a text file.
+- Use `--key FILE` (repeatable) or `CLIPCLAW_REPORT_KEY` for a key in another place. If you ever make a new key, keep the old file and pass both, because each report names the key ID it needs.
+
+`clipclaw-keys show` prints the public key for your key file if you need it again.
 
 ## Updating the app itself
 

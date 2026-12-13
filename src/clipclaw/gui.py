@@ -265,7 +265,11 @@ class App:
         ttk.Entry(name_row, textvariable=name_var).grid(row=0, column=1, sticky="ew", padx=(8, 0))
         ttk.Label(
             frame,
-            text="Reports are public, and they include your username. Don't add other personal info.",
+            text=(
+                "Only the developer can read your report. The title and your name are public."
+                if feedback.REPORT_PUBLIC_KEY
+                else "Reports are public, and they include your username. Don't add other personal info."
+            ),
             wraplength=440,
             foreground="#9a3412",
         ).grid(row=6, column=0, sticky="w", pady=(6, 0))

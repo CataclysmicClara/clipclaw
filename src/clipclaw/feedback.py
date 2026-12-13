@@ -19,6 +19,13 @@ NTFY_URL = os.environ.get(
 # ntfy turns messages over 4096 bytes into attachments; stay under that.
 MAX_BYTES = 3800
 
+# Public key for encrypting reports (base64, from `clipclaw-keys new`).
+# Only the matching private key, kept by the developer, can read them.
+# It's safe to publish: it can lock reports but can't unlock them.
+# Empty means reports are sent unencrypted.
+BUILTIN_PUBLIC_KEY = ""
+REPORT_PUBLIC_KEY = os.environ.get("CLIPCLAW_REPORT_PUBLIC_KEY", BUILTIN_PUBLIC_KEY).strip()
+
 KINDS = {
     "bug": ("ClipClaw bug report", "bug"),
     "feature": ("ClipClaw feature request", "bulb"),
@@ -83,6 +90,56 @@ def build_body(text: str, name: str = "", log: str = "") -> bytes:
     return body + footer_b
 
 
+def _log_lines(log: str) -> list:
+    return scrub_log(log).splitlines() if log else []
+
+
+def _private_part(text: str, lines: list, total_lines: int) -> str:
+    out = text.strip()
+    if lines:
+        if len(lines) < total_lines:
+            lines = [f"[{total_lines - len(lines)} earlier lines left out]"] + lines
+        out += "\n\n--- Log ---\n" + "\n".join(lines)
+    return out + "\n\n---\n" + system_info()
+
+
+def build_message(text: str, name: str = "", log: str = "") -> str:
+    """The ntfy message text: encrypted when a public key is configured.
+
+    Encrypted reports show only "Name: ..." (if given) in the clear. The
+    message, log and sender line are inside the encrypted block. As many
+    of the newest log lines as fit are kept.
+    """
+    if not REPORT_PUBLIC_KEY:
+        return build_body(text, name, log).decode("utf-8")
+    from . import reportcrypto
+
+    visible = f"Name: {name.strip()[:100]}\n" if name.strip() else ""
+    text = text.strip()
+    if len(text.encode("utf-8")) > 2500:
+        text = text.encode("utf-8")[:2480].decode("utf-8", "ignore") + " [cut off]"
+    lines = _log_lines(log)
+
+    def attempt(keep: int) -> str:
+        kept = lines[len(lines) - keep:] if keep else []
+        armored = reportcrypto.encrypt(_private_part(text, kept, len(lines)), REPORT_PUBLIC_KEY)
+        return visible + armored
+
+    best = attempt(len(lines))
+    if len(best.encode("utf-8")) <= MAX_BYTES:
+        return best
+    lo, hi = 0, len(lines)  # find the most lines that still fit
+    best = attempt(0)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        candidate = attempt(mid)
+        if len(candidate.encode("utf-8")) <= MAX_BYTES:
+            lo, best = mid, candidate
+        else:
+            hi = mid - 1
+    return best
+
+
 def send(*, kind: str, text: str, name: str = "", log: str = "") -> None:
     """Publish the report. Raises on any failure so the caller can say so.
 
@@ -104,7 +161,7 @@ def send(*, kind: str, text: str, name: str = "", log: str = "") -> None:
     parts = urllib.parse.urlsplit(NTFY_URL)
     server = f"{parts.scheme}://{parts.netloc}/"
     topic = parts.path.strip("/")
-    message = build_body(text, name, log).decode("utf-8")
+    message = build_message(text, name, log)
     payload = json.dumps(
         {"topic": topic, "title": title, "tags": [tag], "message": message}
     ).encode("utf-8")
@@ -137,4 +194,4 @@ def send(*, kind: str, text: str, name: str = "", log: str = "") -> None:
         raise RuntimeError("ntfy didn't accept the message.")
 
 
-__all__ = ["send", "system_info", "build_body", "username", "KINDS"]
+__all__ = ["send", "system_info", "build_body", "build_message", "username", "KINDS"]
