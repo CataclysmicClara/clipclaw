@@ -33,8 +33,8 @@ jobs:
         run: python -c "import clipclaw.gui"
 
   site-check:
-    # Live check of the bundled News Corp AU extractor. Allowed to fail,
-    # because the site or Brightcove may block GitHub's US runners.
+    # Live check of the bundled News Corp AU extractor. A 403 from the site
+    # (it blocks GitHub's servers) becomes a warning. Other errors fail.
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
@@ -58,6 +58,12 @@ jobs:
                                capture_output=True, text=True)
           print(out.stdout)
           print("\n".join(l for l in out.stderr.splitlines() if not l.startswith("[debug] ")))
+          if out.returncode and "HTTP Error 403" in out.stderr:
+              # NT News blocks GitHub's servers. That says nothing about our
+              # code (tests/test_newscorpau.py checks the parser offline),
+              # so warn instead of failing. Any other error still fails.
+              print("::warning title=site-check skipped::NT News returned 403 to the GitHub runner, so the live check couldn't run.")
+              raise SystemExit(0)
           raise SystemExit(out.returncode)
           PY
 
