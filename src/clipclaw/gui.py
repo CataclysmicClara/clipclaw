@@ -599,6 +599,20 @@ class App:
         threading.Thread(target=work, daemon=True).start()
 
     def _show_tools(self, result: Optional[tools_mod.UpdateResult]) -> None:
+        try:
+            self._show_tool_labels(result)
+        finally:
+            # Whatever happens above, find the tools and free the buttons.
+            self.tools = find_tools()
+            self.progress.stop()
+            self.progress.configure(mode="determinate", value=0)
+            if self.tools:
+                self.status_var.set("Ready")
+            else:
+                self.status_var.set("yt-dlp, ffmpeg or ffprobe is missing. Check your connection and try again.")
+            self._set_busy(False)
+
+    def _show_tool_labels(self, result: Optional[tools_mod.UpdateResult]) -> None:
         colours = {"ok": "#1a7f37", "updated": "#1a7f37", "system": "#9a6700", "error": "#9a6700", "missing": "#cf222e"}
         if result:
             for name, lbl in self.tool_labels.items():
@@ -608,14 +622,6 @@ class App:
                     continue
                 text = f"{st.version or 'version unknown'}  ({st.message})" if st.path else st.message
                 lbl.configure(text=text, foreground=colours.get(st.state, "#000"))
-        self.tools = find_tools()
-        self.progress.stop()
-        self.progress.configure(mode="determinate", value=0)
-        if self.tools:
-            self.status_var.set("Ready")
-        else:
-            self.status_var.set("yt-dlp, ffmpeg or ffprobe is missing. Check your connection and try again.")
-        self._set_busy(False)
 
     # ------------------------------------------------------------- download
 
@@ -719,55 +725,76 @@ class App:
     # ------------------------------------------------------------ event loop
 
     def _poll(self) -> None:
+        """Handle the worker threads' events, then check again shortly.
+
+        The next check is booked even if handling an event fails. Otherwise
+        one unexpected error would stop the window from ever hearing about
+        downloads or updates again, and it would look frozen.
+        """
         try:
             while True:
-                event = self.events.get_nowait()
-                kind = event[0]
-                if kind == "log":
-                    self._log(event[1])
-                elif kind == "status":
-                    self.status_var.set(event[1])
-                elif kind == "item":
-                    self.item_prefix = event[1]
-                elif kind == "progress":
-                    _, label, pct = event
-                    if pct is None:
-                        # Length unknown: show the time done, no percentage.
-                        self.status_var.set(f"{self.item_prefix}{label}")
-                    else:
-                        self.progress.configure(value=pct)
-                        self.status_var.set(f"{self.item_prefix}{label}  {pct:.0f}%")
-                elif kind == "tool_progress":
-                    _, label, done, total = event
-                    mb = done / 1_048_576
-                    if total:
-                        self.status_var.set(f"Downloading {label}: {mb:.1f} of {total / 1_048_576:.1f} MB")
-                    else:
-                        self.status_var.set(f"Downloading {label}: {mb:.1f} MB")
-                elif kind == "tools_done":
-                    self._show_tools(event[1])
-                elif kind == "app_status":
-                    self._show_app_status(event[1], event[2])
-                elif kind == "app_updated":
-                    self._after_app_update(event[1], event[2])
-                elif kind == "feedback_done":
-                    _, callback, error = event
-                    callback(error)
-                elif kind == "download_done":
-                    _, done, failed = event
-                    for f in done:
-                        self._log(f"Saved {f}")
-                    msg = f"Finished: {len(done)} saved"
-                    if failed:
-                        msg += f", {len(failed)} failed (see log, or press Retry failed)"
-                    self.status_var.set(msg)
-                    self.failed = failed
-                    self.item_prefix = ""
-                    self.job = None
-                    self._set_busy(False)
-        except queue.Empty:
-            pass
-        self.root.after(POLL_MS, self._poll)
+                try:
+                    event = self.events.get_nowait()
+                except queue.Empty:
+                    break
+                try:
+                    self._handle_event(event)
+                except Exception as exc:  # keep the window alive
+                    try:
+                        self._log(f"ClipClaw hit an unexpected error: {exc.__class__.__name__}: {exc}")
+                    except Exception:
+                        pass
+        finally:
+            try:
+                self.root.after(POLL_MS, self._poll)
+            except tk.TclError:
+                pass  # the window was closed while handling an event
+
+    def _handle_event(self, event: tuple) -> None:
+        kind = event[0]
+        if kind == "log":
+            self._log(event[1])
+        elif kind == "status":
+            self.status_var.set(event[1])
+        elif kind == "item":
+            self.item_prefix = event[1]
+        elif kind == "progress":
+            _, label, pct = event
+            if pct is None:
+                # Length unknown: show the time done, no percentage.
+                self.status_var.set(f"{self.item_prefix}{label}")
+            else:
+                self.progress.configure(value=pct)
+                self.status_var.set(f"{self.item_prefix}{label}  {pct:.0f}%")
+        elif kind == "tool_progress":
+            _, label, done, total = event
+            mb = done / 1_048_576
+            if total:
+                self.status_var.set(f"Downloading {label}: {mb:.1f} of {total / 1_048_576:.1f} MB")
+            else:
+                self.status_var.set(f"Downloading {label}: {mb:.1f} MB")
+        elif kind == "tools_done":
+            self._show_tools(event[1])
+        elif kind == "app_status":
+            self._show_app_status(event[1], event[2])
+        elif kind == "app_updated":
+            self._after_app_update(event[1], event[2])
+        elif kind == "feedback_done":
+            _, callback, error = event
+            callback(error)
+        elif kind == "download_done":
+            _, done, failed = event
+            # Free the buttons first, so nothing below can leave them stuck.
+            self.failed = failed
+            self.item_prefix = ""
+            self.job = None
+            self._set_busy(False)
+            for f in done:
+                self._log(f"Saved {f}")
+            msg = f"Finished: {len(done)} saved"
+            if failed:
+                msg += f", {len(failed)} failed (see log, or press Retry failed)"
+            self.status_var.set(msg)
 
     def _on_close(self) -> None:
         if self.job:

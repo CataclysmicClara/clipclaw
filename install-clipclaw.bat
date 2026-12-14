@@ -23,6 +23,10 @@ rem this script works from your profile folder. Without this, a stray
 rem json.py or platform.py saved there would be imported instead of the
 rem real module. Python 3.11 and newer honour it.
 set "PYTHONSAFEPATH=1"
+rem cmd also looks in the current folder before PATH for commands such as
+rem timeout, where and powershell. This stops a stray timeout.exe or
+rem powershell.bat in your profile folder from running in their place.
+set "NoDefaultCurrentDirectoryInExePath=1"
 
 rem Work from the user's profile folder. When this file runs from a network
 rem share (\\server\share), cmd can't use that as the current folder and

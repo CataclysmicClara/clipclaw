@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass, fields
+import os
+from dataclasses import MISSING, asdict, dataclass, fields
 
 from . import paths
 
@@ -54,15 +55,26 @@ def _file():
 
 
 def load() -> Settings:
+    """The saved settings. A value of the wrong type (a hand-edited or
+    damaged file) falls back to its default, so ClipClaw always opens."""
     try:
         raw = json.loads(_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return Settings()
-    known = {f.name for f in fields(Settings)}
-    return Settings(**{k: v for k, v in raw.items() if k in known})
+    if not isinstance(raw, dict):
+        return Settings()
+    kept = {}
+    for f in fields(Settings):
+        if f.name in raw and f.default is not MISSING and type(raw[f.name]) is type(f.default):
+            kept[f.name] = raw[f.name]
+    return Settings(**kept)
 
 
 def save(settings: Settings) -> None:
     path = _file()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(asdict(settings), indent=2), encoding="utf-8")
+    # Write a new file and swap it in, so a crash mid-save can't leave a
+    # half-written settings.json.
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(asdict(settings), indent=2), encoding="utf-8")
+    os.replace(tmp, path)

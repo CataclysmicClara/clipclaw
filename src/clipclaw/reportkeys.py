@@ -260,6 +260,19 @@ def _clipboard() -> str:
         sys.exit(f"Couldn't read the clipboard ({exc}). Save the report to a file and pass its name instead.")
 
 
+def _printable_stdout() -> None:
+    """Never crash on a character the output can't show.
+
+    On Windows, output sent to a file or a pipe (clipclaw-decrypt > out.txt)
+    uses the ANSI code page, and an emoji or Chinese text in a report would
+    stop the listing with UnicodeEncodeError. Show those as "?" instead.
+    """
+    try:
+        sys.stdout.reconfigure(errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
+
 def decrypt_main(argv: List[str] = None) -> None:
     ap = argparse.ArgumentParser(
         prog="clipclaw-decrypt",
@@ -275,6 +288,7 @@ def decrypt_main(argv: List[str] = None) -> None:
                     help=f"private key file; repeat for several (default {DEFAULT_KEY} or $CLIPCLAW_REPORT_KEY)")
     ap.add_argument("--topic", default=feedback.NTFY_URL, help="ntfy topic URL")
     args = ap.parse_args(argv)
+    _printable_stdout()
     if sum(bool(x) for x in (args.file, args.paste, args.json)) > 1:
         ap.error("use only one of FILE, --paste and --json")
     keys = _read_keys(_key_paths(args.key))
@@ -284,7 +298,13 @@ def decrypt_main(argv: List[str] = None) -> None:
         return
 
     if args.paste or args.file:
-        text = _clipboard() if args.paste else Path(args.file).read_text(encoding="utf-8")
+        if args.paste:
+            text = _clipboard()
+        else:
+            try:
+                text = Path(args.file).read_text(encoding="utf-8-sig", errors="replace")
+            except OSError as exc:
+                sys.exit(f"Can't read {args.file}: {exc}")
         blocks = list(reportcrypto.ARMOR_RE.finditer(text))
         if not blocks:
             sys.exit("No encrypted report found.")

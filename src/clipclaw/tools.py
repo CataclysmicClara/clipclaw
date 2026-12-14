@@ -151,7 +151,6 @@ def packages_for(sysname: str, cpu: str) -> List[Package]:
                         members={tool: tool},
                         checksum_kind="suffix",
                         checksum_arg=".sha256",
-                        checksum_required=False,
                     )
                 )
     else:
@@ -437,7 +436,9 @@ def tool_version(tool: str, path: Path) -> str:
         out = subprocess.run(
             [str(path), flag],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
+            stdin=subprocess.DEVNULL,
             timeout=30,
             creationflags=_no_window(),
         ).stdout
@@ -458,16 +459,23 @@ def _manifest_path() -> Path:
 
 
 def _load_manifest() -> dict:
+    """The version key of each installed package. Anything unreadable or
+    odd counts as nothing installed, so those packages download again."""
     try:
-        return json.loads(_manifest_path().read_text(encoding="utf-8"))
+        data = json.loads(_manifest_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, dict) and isinstance(v.get("key"), str)}
 
 
 def _save_manifest(data: dict) -> None:
     path = _manifest_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
 
 
 def _search_path(tool: str) -> Optional[Path]:

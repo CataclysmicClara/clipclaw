@@ -26,9 +26,16 @@ from typing import Iterable, List, Optional
 
 BEGIN = "-----BEGIN CLIPCLAW REPORT v1 {kid}-----"
 END = "-----END CLIPCLAW REPORT-----"
+# One character class between the markers, and it can't hold "-". A pattern
+# with separate \s* runs around the base64 backtracks in cubic time, so a
+# posted message of 4,000 spaces after a BEGIN line took 16 seconds, and a
+# large one would hang clipclaw-decrypt.
 ARMOR_RE = re.compile(
-    r"-----BEGIN CLIPCLAW REPORT v1 (?P<kid>[0-9a-f]{8})-----\s*(?P<b64>[A-Za-z0-9+/=\s]+?)\s*-----END CLIPCLAW REPORT-----"
+    r"-----BEGIN CLIPCLAW REPORT v1 (?P<kid>[0-9a-f]{8})-----(?P<b64>[A-Za-z0-9+/=\s]*)-----END CLIPCLAW REPORT-----"
 )
+# A real report is under 4 KB. Anyone can encrypt to the public key, so cap
+# what a crafted one can expand to.
+MAX_PLAINTEXT = 1_000_000
 
 
 def _nacl():
@@ -65,6 +72,24 @@ def encrypt(plaintext: str, public_key_b64: str) -> str:
     return "\n".join([BEGIN.format(kid=key_id(public_key_b64)), *textwrap.wrap(b64, 76), END])
 
 
+def _inflate(data: bytes) -> str:
+    """Undo the zlib step. Raises ValueError for anything that isn't a
+    complete, reasonably sized zlib stream of UTF-8 text."""
+    d = zlib.decompressobj()
+    try:
+        out = d.decompress(data, MAX_PLAINTEXT + 1)
+    except zlib.error as exc:
+        raise ValueError(f"The report is damaged: {exc}") from exc
+    if len(out) > MAX_PLAINTEXT or d.unconsumed_tail:
+        raise ValueError("The report is too large to be a real ClipClaw report.")
+    if not d.eof:
+        raise ValueError("The report is damaged: it ends early.")
+    try:
+        return out.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"The report is damaged: {exc}") from exc
+
+
 def find_armored(text: str) -> Optional[re.Match]:
     return ARMOR_RE.search(text or "")
 
@@ -91,7 +116,7 @@ def decrypt(armored: str, private_keys_b64: Iterable[str]) -> str:
             data = pub.SealedBox(pub.PrivateKey(base64.b64decode(sk_b64))).decrypt(sealed)
         except Exception as exc:
             raise ValueError(f"The report is damaged or was changed: {exc}") from exc
-        return zlib.decompress(data).decode("utf-8")
+        return _inflate(data)
     raise ValueError(
         f"This report was locked with key {kid}, and none of your keys match"
         + (f" (you have {', '.join(tried)})." if tried else ".")

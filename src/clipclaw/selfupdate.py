@@ -109,7 +109,7 @@ def installer_command(bat: Path) -> str:
     &, ( or ) (from a username such as "Tom&Jerry") can't break the
     command. A list would be quoted only when the path has spaces.
     """
-    return f'cmd.exe /d /s /c ""{bat}""'
+    return f'"{paths.windows_tool("cmd.exe")}" /d /s /c ""{bat}""'
 
 
 def _safe_path_env() -> dict:
