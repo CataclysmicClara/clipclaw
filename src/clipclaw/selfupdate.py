@@ -85,12 +85,35 @@ def launch_windows_installer() -> None:
     env = os.environ.copy()
     env["CLIPCLAW_UPDATE"] = "1"
     subprocess.Popen(
-        ["cmd.exe", "/c", "start", "ClipClaw update", "cmd.exe", "/c", str(dst)],
+        installer_command(dst),
         env=env,
         cwd=str(Path.home()),
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
         close_fds=True,
     )
+
+
+def installer_command(bat: Path) -> str:
+    """The command line that runs bat in its own console window.
+
+    Given as one string on purpose. /s makes cmd strip only the outer pair
+    of quotes and keep the rest as typed, so a temp folder path containing
+    &, ( or ) (from a username such as "Tom&Jerry") can't break the
+    command. A list would be quoted only when the path has spaces.
+    """
+    return f'cmd.exe /d /s /c ""{bat}""'
+
+
+def _safe_path_env() -> dict:
+    """Environment for a child Python that ignores the current folder.
+
+    python -m puts the current folder first on sys.path, so a stray
+    json.py or pip/ folder there would be imported. PYTHONSAFEPATH turns
+    that off (Python 3.11 and newer; 3.10 ignores it).
+    """
+    env = os.environ.copy()
+    env["PYTHONSAFEPATH"] = "1"
+    return env
 
 
 # --------------------------------------------------------------------------
@@ -106,7 +129,7 @@ def pip_upgrade(wheel_url: str, log: Callable[[str], None]) -> None:
         # Not in a venv, so ClipClaw was installed with pip install --user.
         cmd.insert(4, "--user")
     log("Running: " + " ".join(cmd))
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True, env=_safe_path_env())
     for line in (proc.stdout + proc.stderr).splitlines()[-8:]:
         log(line)
     if proc.returncode != 0:
@@ -117,7 +140,7 @@ def pip_upgrade(wheel_url: str, log: Callable[[str], None]) -> None:
 
 def restart() -> None:
     """Start a fresh copy of the app in place of this one."""
-    os.execv(sys.executable, [sys.executable, "-m", "clipclaw"])
+    os.execve(sys.executable, [sys.executable, "-m", "clipclaw"], _safe_path_env())
 
 
 def update_method() -> str:

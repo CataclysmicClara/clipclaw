@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 import pytest
@@ -194,3 +195,49 @@ def test_feedback_log_is_trimmed_and_scrubbed():
     assert home not in text
     assert text.rstrip().splitlines()[-1].startswith("User: ")
     assert "--- Log ---" not in feedback.build_body("Hi", "", "").decode()
+
+
+def test_redirects_must_stay_on_https():
+    import urllib.error
+
+    tools._require_https("https://example.com/a")
+    for bad in ("http://example.com/a", "ftp://example.com/a", "file:///etc/passwd"):
+        with pytest.raises(urllib.error.URLError):
+            tools._require_https(bad)
+
+
+def test_path_search_ignores_current_folder(tmp_path, monkeypatch):
+    import os
+    import stat
+
+    from clipclaw import paths
+
+    name = paths.exe_name("yt-dlp")
+    here = tmp_path / "here"
+    real = tmp_path / "bin"
+    here.mkdir()
+    real.mkdir()
+    for folder in (here, real):
+        exe = folder / name
+        exe.write_text("")
+        exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.chdir(here)
+    monkeypatch.setenv("PATH", os.pathsep.join(["", ".", "relative", str(real)]))
+    assert tools._search_path("yt-dlp") == real / name
+    monkeypatch.setenv("PATH", os.pathsep.join(["", "."]))
+    assert tools._search_path("yt-dlp") is None
+
+
+@pytest.mark.skipif(not sys.platform.startswith("win"), reason="cmd.exe quoting is Windows-only")
+def test_installer_command_survives_odd_temp_paths(tmp_path):
+    import subprocess
+
+    from clipclaw import selfupdate
+
+    folder = tmp_path / "Tom&Jerry (Work)"
+    folder.mkdir()
+    marker = tmp_path / "ran.txt"
+    bat = folder / "install-clipclaw.bat"
+    bat.write_text(f'@echo off\r\necho ok> "{marker}"\r\n')
+    subprocess.run(selfupdate.installer_command(bat), check=True, timeout=60)
+    assert marker.read_text().strip() == "ok"
