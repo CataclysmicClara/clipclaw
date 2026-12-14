@@ -8,6 +8,9 @@ on:
     paths: [install-clipclaw.bat, .github/workflows/installer.yml, src/**, pyproject.toml]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   install:
     runs-on: windows-latest

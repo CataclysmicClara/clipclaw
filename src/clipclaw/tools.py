@@ -13,6 +13,10 @@ To decide whether an update is needed we follow the download URL's redirects
 without downloading anything. The redirect target changes whenever a new
 build is published, so it works as a version key. The key of the installed
 copy is kept in manifest.json next to the binaries.
+
+yt-dlp's checksum file is also checked against yt-dlp's OpenPGP signature
+(see pgpverify.py), so a tampered release page can't hand us a matching
+checksum for a tampered binary. Every redirect must stay on HTTPS.
 """
 
 from __future__ import annotations
@@ -35,7 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from . import __version__, paths
+from . import __version__, paths, pgpverify
 
 TOOLS = ("yt-dlp", "ffmpeg", "ffprobe", "deno")
 
@@ -66,6 +70,9 @@ class Package:
     # the checksum URL. Right for GitHub "latest" links that redirect to a
     # tagged release.
     pin_first_hop: bool = True
+    # Suffix of a detached OpenPGP signature of the checksum file, checked
+    # against the key pinned in pgpverify. Empty means no signature.
+    checksum_signature: str = ""
 
     @property
     def provides(self) -> List[str]:
@@ -111,6 +118,7 @@ def packages_for(sysname: str, cpu: str) -> List[Package]:
                 members={asset: "yt-dlp"},
                 checksum_kind="sibling",
                 checksum_arg="SHA2-256SUMS",
+                checksum_signature=".sig",
             )
         )
 
@@ -218,10 +226,20 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def _require_https(url: str) -> None:
+    if urllib.parse.urlsplit(url).scheme.lower() != "https":
+        raise urllib.error.URLError(f"refusing a redirect away from HTTPS: {url}")
+
+
+class _HttpsOnlyRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        _require_https(urllib.parse.urljoin(req.full_url, newurl))
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _opener(follow_redirects: bool = True) -> urllib.request.OpenerDirector:
     handlers = [urllib.request.HTTPSHandler(context=_ssl_context())]
-    if not follow_redirects:
-        handlers.append(_NoRedirect())
+    handlers.append(_HttpsOnlyRedirect() if follow_redirects else _NoRedirect())
     return urllib.request.build_opener(*handlers)
 
 
@@ -252,6 +270,7 @@ def resolve_redirects(url: str, max_hops: int = 8) -> List[str]:
         except urllib.error.HTTPError as err:
             if err.code in (301, 302, 303, 307, 308) and err.headers.get("Location"):
                 current = urllib.parse.urljoin(current, err.headers["Location"])
+                _require_https(current)
                 chain.append(current)
                 continue
             if err.code in (403, 405) and current != url:
@@ -279,9 +298,9 @@ def version_key(pkg: Package, chain: List[str]) -> str:
     return _strip_query(chain[-1])
 
 
-def _fetch_text(url: str) -> str:
+def _fetch_bytes(url: str) -> bytes:
     with _opener().open(_request(url), timeout=TIMEOUT) as resp:
-        return resp.read(2_000_000).decode("utf-8", "replace")
+        return resp.read(2_000_000)
 
 
 def download(url: str, dest: Path, label: str, progress: Optional[Progress] = None) -> str:
@@ -315,8 +334,14 @@ def expected_checksum(pkg: Package, chain: List[str]) -> Optional[str]:
         sums_url = base + pkg.checksum_arg
     else:
         sums_url = pkg.checksum_arg
-    text = _fetch_text(sums_url)
-    return parse_checksum(text, filename)
+    raw = _fetch_bytes(sums_url)
+    if pkg.checksum_signature:
+        signature = _fetch_bytes(sums_url + pkg.checksum_signature)
+        try:
+            pgpverify.verify_detached(raw, signature)
+        except pgpverify.SignatureError as exc:
+            raise RuntimeError(f"checksum file signature check failed: {exc}") from exc
+    return parse_checksum(raw.decode("utf-8", "replace"), filename)
 
 
 def parse_checksum(text: str, filename: str) -> Optional[str]:
@@ -445,13 +470,31 @@ def _save_manifest(data: dict) -> None:
     path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
+def _search_path(tool: str) -> Optional[Path]:
+    """Find tool on PATH, looking only in absolute folders.
+
+    shutil.which on Windows checks the current folder first, and an empty
+    or relative PATH entry means the current folder on any system. The
+    current folder is often the user's profile or Downloads, so a stray
+    yt-dlp.exe there must not win.
+    """
+    name = paths.exe_name(tool)
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        entry = entry.strip().strip('"')
+        if not entry or not os.path.isabs(entry):
+            continue
+        candidate = Path(entry) / name
+        if candidate.is_file() and (paths.system() == "windows" or os.access(candidate, os.X_OK)):
+            return candidate
+    return None
+
+
 def find_tool(tool: str) -> Optional[Path]:
     """Our managed copy if present, otherwise whatever is on PATH."""
     local = paths.bin_dir() / paths.exe_name(tool)
     if local.is_file():
         return local
-    found = shutil.which(tool)
-    return Path(found) if found else None
+    return _search_path(tool)
 
 
 # --------------------------------------------------------------------------

@@ -89,3 +89,44 @@ def test_keys_cli_and_decrypt_file(tmp_path, capsys, monkeypatch):
     reportkeys.decrypt_main([str(saved), "--key", str(keyfile)])
     out = capsys.readouterr().out
     assert "Report 1" in out and "first" in out and "second" in out
+
+
+def test_safe_text_strips_terminal_escapes():
+    nasty = "hi\x1b]52;c;ZWNobyBwd25lZA==\x07 there\r\nnext\tline ‮evil"
+    out = reportkeys.safe_text(nasty)
+    assert "\x1b" not in out and "\x07" not in out and "‮" not in out
+    assert out == "hi?]52;c;ZWNobyBwd25lZA==? there\nnext\tline ?evil"
+
+
+def test_decrypted_report_is_printed_safely(tmp_path, capsys, monkeypatch):
+    keyfile = tmp_path / "k.key"
+    reportkeys.keys_main(["new", "--out", str(keyfile)])
+    pub = capsys.readouterr().out.split("Public key (put this in ClipClaw):\n")[1].split("\n")[0]
+    monkeypatch.setattr(feedback, "REPORT_PUBLIC_KEY", pub)
+    saved = tmp_path / "reports.txt"
+    saved.write_text(feedback.build_message("clear screen \x1b[2J here"))
+    reportkeys.decrypt_main([str(saved), "--key", str(keyfile)])
+    out = capsys.readouterr().out
+    assert "\x1b" not in out and "clear screen ?[2J here" in out
+
+
+def test_key_file_is_private_and_bom_is_ok(tmp_path, capsys):
+    import os
+    import stat
+
+    keyfile = tmp_path / "k.key"
+    reportkeys.keys_main(["new", "--out", str(keyfile)])
+    capsys.readouterr()
+    if os.name != "nt":
+        assert stat.S_IMODE(keyfile.stat().st_mode) == 0o600
+    # Saved again by an editor as "UTF-8 with BOM".
+    keyfile.write_bytes(b"\xef\xbb\xbf" + keyfile.read_bytes())
+    assert len(reportkeys._read_keys([keyfile])) == 1
+
+
+def test_bad_key_line_gives_a_message_not_a_traceback(tmp_path):
+    keyfile = tmp_path / "k.key"
+    keyfile.write_text("not a key\n")
+    with pytest.raises(SystemExit) as exc:
+        reportkeys._read_keys([keyfile])
+    assert "Line 1" in str(exc.value)

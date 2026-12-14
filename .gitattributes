@@ -1,1 +1,2 @@
 *.bat -text
+tests/fixtures/ytdlp-SHA2-256SUMS* -text

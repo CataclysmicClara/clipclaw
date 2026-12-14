@@ -18,6 +18,11 @@ rem ============================================================
 setlocal EnableExtensions EnableDelayedExpansion
 title ClipClaw installer
 set "PY="
+rem python -c and python -m put the current folder first on sys.path, and
+rem this script works from your profile folder. Without this, a stray
+rem json.py or platform.py saved there would be imported instead of the
+rem real module. Python 3.11 and newer honour it.
+set "PYTHONSAFEPATH=1"
 
 rem Work from the user's profile folder. When this file runs from a network
 rem share (\\server\share), cmd can't use that as the current folder and
@@ -233,28 +238,6 @@ if not exist "!PY!" (
 )
 "!PY!" -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>nul
 if !errorlevel! neq 0 set "PY="
-goto :eof
-rem The py launcher (classic installer or the Python install manager)
-for %%c in ("py -3" "py") do (
-    if not defined PY (
-        for /f "delims=" %%p in ('%%~c -c "import sys;print(sys.executable) if sys.version_info>=(3,10) else None" 2^>nul') do set "PY=%%p"
-    )
-)
-if defined PY goto :eof
-rem python.exe on PATH. The Microsoft Store placeholder fails this test.
-for /f "delims=" %%p in ('python -c "import sys;print(sys.executable) if sys.version_info>=(3,10) else None" 2^>nul') do set "PY=%%p"
-if defined PY goto :eof
-rem Standard install folders, newest first. Covers the classic
-rem installer and the Python install manager's pythoncore folders.
-for %%v in (314 313 312 311 310) do (
-    if not defined PY if exist "%LOCALAPPDATA%\Programs\Python\Python%%v\python.exe" set "PY=%LOCALAPPDATA%\Programs\Python\Python%%v\python.exe"
-    if not defined PY if exist "%ProgramFiles%\Python%%v\python.exe" set "PY=%ProgramFiles%\Python%%v\python.exe"
-)
-if defined PY goto :eof
-for %%v in (3.14 3.13 3.12 3.11 3.10) do (
-    if not defined PY if exist "%LOCALAPPDATA%\Python\pythoncore-%%v-64\python.exe" set "PY=%LOCALAPPDATA%\Python\pythoncore-%%v-64\python.exe"
-    if not defined PY if exist "%LOCALAPPDATA%\Python\pythoncore-%%v-arm64\python.exe" set "PY=%LOCALAPPDATA%\Python\pythoncore-%%v-arm64\python.exe"
-)
 goto :eof
 
 :make_shortcut

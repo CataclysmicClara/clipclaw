@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import subprocess
 import tempfile
 import threading
@@ -224,6 +225,52 @@ def converted_name(src: Path) -> str:
     return f"{src.stem} [1080p50].mp4"
 
 
+def unique_path(path: Path) -> Path:
+    """path, or "name (2).ext", "name (3).ext"... if it already exists."""
+    if not path.exists():
+        return path
+    n = 2
+    while True:
+        candidate = path.with_name(f"{path.stem} ({n}){path.suffix}")
+        if not candidate.exists():
+            return candidate
+        n += 1
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """Stop proc and everything it started.
+
+    yt-dlp starts ffmpeg itself to merge streams, and on Windows the
+    standalone yt-dlp.exe runs as two processes. Stopping only the direct
+    child would leave those running.
+    """
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=_no_window(),
+                timeout=15,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+        if proc.poll() is None:
+            proc.kill()
+        return
+    # On macOS and Linux the child leads its own process group (see _popen).
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        proc.kill()
+
+
 # --------------------------------------------------------------------------
 # Job runner
 # --------------------------------------------------------------------------
@@ -238,36 +285,70 @@ class Job:
         self.log = log
         self.progress = progress
         self._proc: Optional[subprocess.Popen] = None
+        self._lock = threading.Lock()
         self._cancel = threading.Event()
 
+    @property
+    def cancelled(self) -> bool:
+        return self._cancel.is_set()
+
     def cancel(self) -> None:
+        """Stop the running download or conversion, and any that would start.
+
+        Safe to call from any thread, at any time: a process that starts
+        after this is stopped straight away by _popen.
+        """
         self._cancel.set()
-        proc = self._proc
-        if proc and proc.poll() is None:
-            proc.terminate()
+        with self._lock:
+            proc = self._proc
+        if proc:
+            _kill_tree(proc)
 
     def _popen(self, cmd: List[str]) -> subprocess.Popen:
         env = os.environ.copy()
         # Make the managed binaries findable even if a flag misses one.
         env["PATH"] = str(self.tools.ffmpeg.parent) + os.pathsep + env.get("PATH", "")
         env["PYTHONIOENCODING"] = "utf-8"
-        return subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=1,
-            env=env,
-            creationflags=_no_window(),
-        )
+        extra = {} if os.name == "nt" else {"start_new_session": True}
+        with self._lock:
+            if self._cancel.is_set():
+                raise Cancelled()
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                env=env,
+                creationflags=_no_window(),
+                **extra,
+            )
+            self._proc = proc
+        return proc
+
+    def _finish(self, proc: subprocess.Popen) -> None:
+        """Wait for proc. If cancelled, stop it first: a process whose output
+        is no longer read would otherwise block forever on a full pipe."""
+        if self._cancel.is_set():
+            _kill_tree(proc)
+        proc.wait()
+        with self._lock:
+            self._proc = None
 
     def run(self, url: str) -> List[Path]:
+        if self._cancel.is_set():
+            raise Cancelled()
         out_dir = Path(self.settings.output_dir).expanduser()
         out_dir.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix=".clipclaw-", dir=out_dir) as tmp:
+        # ignore_cleanup_errors: on Windows a file can stay locked for a
+        # moment after its process is killed. A leftover temp folder is
+        # better than turning a Cancel into a failure.
+        with tempfile.TemporaryDirectory(
+            prefix=".clipclaw-", dir=out_dir, ignore_cleanup_errors=True
+        ) as tmp:
             tmpdir = Path(tmp)
             paths_file = tmpdir / "files.txt"
             # When converting, download into the temp folder so only the
@@ -277,16 +358,22 @@ class Job:
             if not self.settings.convert_1080p50:
                 return files
             results = []
-            for src in files:
-                dst = out_dir / converted_name(src)
-                self._convert(src, dst)
+            for i, src in enumerate(files):
+                # Convert inside the temp folder, then move the finished
+                # file into place, so a crash never leaves a half-written
+                # MP4 that looks complete, and an earlier copy is never
+                # overwritten.
+                part = tmpdir / f"converting-{i}.mp4"
+                self._convert(src, part)
+                dst = unique_path(out_dir / converted_name(src))
+                os.replace(part, dst)
                 results.append(dst)
             return results
 
     def _download(self, url: str, dest: Path, paths_file: Path) -> List[Path]:
         cmd = build_ytdlp_command(self.tools, url, self.settings, dest, paths_file)
         self.log(f"Downloading {url}")
-        self._proc = proc = self._popen(cmd)
+        proc = self._popen(cmd)
         last_error = ""
         assert proc.stdout is not None
         for line in proc.stdout:
@@ -308,8 +395,7 @@ class Job:
                 continue  # yt-dlp announcing our --print-to-file, not useful
             if line:
                 self.log(line)
-        proc.wait()
-        self._proc = None
+        self._finish(proc)
         if self._cancel.is_set():
             raise Cancelled()
         if proc.returncode != 0:
@@ -331,7 +417,7 @@ class Job:
             how = ", rotating" if self.settings.vertical == VERTICAL_ROTATE else ", pillarboxing"
         self.log(f"Converting to 1080p50 ({info.width}x{info.height} {kind}{how})")
         cmd = build_ffmpeg_command(self.tools.ffmpeg, src, dst, info, self.settings.vertical)
-        self._proc = proc = self._popen(cmd)
+        proc = self._popen(cmd)
         tail: List[str] = []
         assert proc.stdout is not None
         for line in proc.stdout:
@@ -344,8 +430,7 @@ class Job:
                 self.progress("Converting to 1080p50", min(100.0, seconds / info.duration * 100))
             elif "=" not in line and line:
                 tail = (tail + [line])[-5:]
-        proc.wait()
-        self._proc = None
+        self._finish(proc)
         if self._cancel.is_set():
             dst.unlink(missing_ok=True)
             raise Cancelled()

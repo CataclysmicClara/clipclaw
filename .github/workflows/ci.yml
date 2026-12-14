@@ -9,6 +9,9 @@ on:
     - cron: "17 6 * * 1"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     strategy:
@@ -36,7 +39,6 @@ jobs:
     # Live check of the bundled News Corp AU extractor. A 403 from the site
     # (it blocks GitHub's servers) becomes a warning. Other errors fail.
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -70,9 +72,8 @@ jobs:
   ntfy-check:
     # Publishes a report to a throwaway topic (not the real reports topic)
     # and reads it back, to prove the JSON publish format and encryption
-    # work on ntfy.sh.
+    # work on ntfy.sh. A failure here means bug reports may not arrive.
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
