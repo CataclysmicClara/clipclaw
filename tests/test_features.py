@@ -374,7 +374,7 @@ def test_section_command_asks_for_progress_and_duration(tmp_path):
 def test_clip_download_reports_progress(tmp_path, monkeypatch, section, duration, expected):
     out = tmp_path / "clip.mkv"
 
-    def fake_build(tools, url, settings, dest, paths_file, section=None, whole=False):
+    def fake_build(tools, url, settings, dest, paths_file, section=None, whole=False, encoder=None):
         script = (
             f"open({str(downloader.duration_file(paths_file))!r}, 'w').write({duration!r} + '\\n')\n"
             "print('[download] Destination: clip.mkv', flush=True)\n"
@@ -385,6 +385,7 @@ def test_clip_download_reports_progress(tmp_path, monkeypatch, section, duration
         return [sys.executable, "-c", script]
 
     monkeypatch.setattr(downloader, "build_ytdlp_command", fake_build)
+    monkeypatch.setattr(downloader, "pick_encoder", lambda *a, **k: X264)
     logs, progress = [], []
     fake = Path(sys.executable)
     job = Job(Tools(fake, fake, fake), Settings(output_dir=str(tmp_path), convert_1080p50=False),
@@ -469,3 +470,54 @@ def test_self_update_status(monkeypatch):
     assert selfupdate.status() == ("error", None, None)
     monkeypatch.setenv("CLIPCLAW_NO_SELF_UPDATE", "1")
     assert selfupdate.status() == ("off", None, None)
+
+
+def test_cut_encoder_args(tmp_path):
+    cmd = _cmd(tmp_path, Section(0, 60))
+    plain = cmd[cmd.index("--downloader-args") + 1]
+    gpu = build_ytdlp_command(_tools(), "U", Settings(output_dir=str(tmp_path)), tmp_path, tmp_path / "f",
+                              Section(0, 60), False, NVENC)
+    args = gpu[gpu.index("--downloader-args") + 1]
+    assert args.startswith(plain) and "-c:v h264_nvenc" in args and args.endswith("-pix_fmt yuv420p")
+    # Only for cuts: a normal download that happens to use ffmpeg keeps -c copy.
+    whole = build_ytdlp_command(_tools(), "U", Settings(output_dir=str(tmp_path)), tmp_path, tmp_path / "f",
+                                None, False, NVENC)
+    assert "nvenc" not in " ".join(whole)
+
+
+def test_gpu_cut_failure_retries_on_cpu(tmp_path, monkeypatch):
+    monkeypatch.setattr(downloader, "_encoder_cache", {})
+    monkeypatch.setattr(downloader, "pick_encoder", lambda f, gpu, log=None: NVENC if gpu else X264)
+    out = tmp_path / "clip.mkv"
+    used = []
+
+    def fake_build(tools, url, settings, dest, paths_file, section=None, whole=False, encoder=None):
+        used.append(encoder.name if encoder else None)
+        if encoder:
+            script = "import sys; print('ERROR: ffmpeg exited with code 187'); sys.exit(1)"
+        else:
+            script = (
+                "print('out_time_us=1000000\\nprogress=continue', flush=True)\n"
+                f"open({str(paths_file)!r}, 'w').write({str(out)!r})\n"
+            )
+        return [sys.executable, "-c", script]
+
+    monkeypatch.setattr(downloader, "build_ytdlp_command", fake_build)
+    logs = []
+    fake = Path(sys.executable)
+    job = Job(Tools(fake, fake, fake), Settings(output_dir=str(tmp_path), convert_1080p50=False),
+              log=logs.append, progress=lambda *a: None, section=Section(0, 10))
+    (tmp_path / "w").mkdir()
+    assert job._download("U", tmp_path, tmp_path / "w" / "files.txt") == [out]
+    assert used == ["h264_nvenc", None]
+    assert any("Trying again with x264 on the CPU" in m for m in logs)
+    assert any("Cutting the clip on the CPU" in m for m in logs)
+    assert downloader._encoder_cache[str(fake)] is X264
+
+    # GPU option off, or audio only: no hardware encoder is even looked for.
+    used.clear()
+    job.settings.gpu_encode = False
+    job._download("U", tmp_path, tmp_path / "w" / "files.txt")
+    job.settings.gpu_encode, job.settings.audio_only = True, True
+    job._download("U", tmp_path, tmp_path / "w" / "files.txt")
+    assert used == [None, None]

@@ -65,7 +65,9 @@ Tick **Only part of the video**, then type a start and an end time as seconds (`
 
 The cut is exact to the frame, which means yt-dlp re-encodes the clip. The file name gets the times added, for example `My video [abc123] [1m00s-2m30s].mp4`, so a clip never replaces the full video or another clip. With conversion off and **Highest quality available**, clips are saved as MKV with H.264, because re-encoding to WebM (VP9) is very slow.
 
-Re-encoding a long or high-resolution clip takes a while, sometimes longer than the clip itself on an older PC. While it runs, the status line shows "Cutting the clip" with a percentage and the time left. If yt-dlp can't tell how long the video is, it shows how much of the clip is done instead.
+When **Use the graphics card when it can** is on, the clip is cut with the same graphics card encoder as the 1080p50 conversion (see below), even with conversion off. If none works, or the graphics card fails on that clip, ClipClaw cuts it again on the CPU with x264. Audio-only clips never use the graphics card.
+
+Re-encoding a long or high-resolution clip on the CPU takes a while, sometimes longer than the clip itself on an older PC. While it runs, the status line shows "Cutting the clip" with a percentage and the time left. If yt-dlp can't tell how long the video is, it shows how much of the clip is done instead.
 
 ### Playlists and channels
 
@@ -87,7 +89,7 @@ When **Use the graphics card when it can** is on, the first conversion of a sess
 - Linux: NVIDIA (NVENC), then Intel Quick Sync
 - macOS: VideoToolbox
 
-It uses the first one that works and says which in the log. If none works, or a conversion with the graphics card fails partway (some drivers refuse certain videos), ClipClaw converts with x264 on the CPU instead and keeps using x264 until you restart the app. Graphics card encoders need slightly bigger files than x264 for the same picture quality. Turn the option off if you want the smallest files.
+It uses the first one that works, for conversions and for cutting clips, and says which in the log. If none works, or a conversion or cut with the graphics card fails partway (some drivers refuse certain videos), ClipClaw converts with x264 on the CPU instead and keeps using x264 until you restart the app. Graphics card encoders need slightly bigger files than x264 for the same picture quality. Turn the option off if you want the smallest files.
 
 ### Extra sites
 

@@ -49,6 +49,10 @@ class Cancelled(Exception):
     pass
 
 
+class CutFailed(RuntimeError):
+    """yt-dlp's ffmpeg failed while cutting a clip with a hardware encoder."""
+
+
 def _no_window() -> int:
     return getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -214,8 +218,16 @@ def build_ytdlp_command(
     paths_file: Path,
     section: Optional[Section] = None,
     whole_playlist: bool = False,
+    cut_encoder: Optional["Encoder"] = None,
 ) -> List[str]:
     template = OUTPUT_TEMPLATE
+    ffmpeg_args = "-hide_banner -loglevel error -nostats -progress pipe:1"
+    if section and cut_encoder:
+        # An exact cut re-encodes the clip, and ffmpeg would pick x264 on
+        # the CPU. These go after yt-dlp's own output options, so they
+        # choose the encoder. 8-bit 4:2:0, because hardware H.264
+        # encoders can't take 10-bit (HDR) video.
+        ffmpeg_args += " " + " ".join(cut_encoder.args) + " -pix_fmt yuv420p"
     if section:
         template = OUTPUT_TEMPLATE.replace(".%(ext)s", f" [{section.label()}].%(ext)s")
     cmd = _common_ytdlp_args(tools, settings) + [
@@ -230,7 +242,7 @@ def build_ytdlp_command(
         # -progress makes ffmpeg write out_time_us= and speed= lines to the
         # same output we read, so clip downloads get a percentage and ETA.
         "--downloader-args",
-        "ffmpeg:-hide_banner -loglevel error -nostats -progress pipe:1",
+        f"ffmpeg:{ffmpeg_args}",
         "--progress-template",
         f"download:{PROGRESS_PREFIX} %(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
         "--print-to-file",
@@ -707,8 +719,25 @@ class Job:
             return results
 
     def _download(self, url: str, dest: Path, paths_file: Path, whole_playlist: bool = False) -> List[Path]:
+        encoder = None
+        if self.section and not self.settings.audio_only:
+            encoder = pick_encoder(self.tools.ffmpeg, self.settings.gpu_encode, self.log)
+            if self._cancel.is_set():
+                raise Cancelled()
+        if encoder and encoder.gpu:
+            try:
+                return self._download_once(url, dest, paths_file, whole_playlist, encoder)
+            except CutFailed as exc:
+                # Same as for conversions: x264 always works, just slower.
+                self.log(f"Cutting with {encoder.label} failed ({exc}). Trying again with x264 on the CPU.")
+                forget_encoder(self.tools.ffmpeg)
+        return self._download_once(url, dest, paths_file, whole_playlist, None)
+
+    def _download_once(
+        self, url: str, dest: Path, paths_file: Path, whole_playlist: bool, encoder: Optional[Encoder]
+    ) -> List[Path]:
         cmd = build_ytdlp_command(
-            self.tools, url, self.settings, dest, paths_file, self.section, whole_playlist
+            self.tools, url, self.settings, dest, paths_file, self.section, whole_playlist, encoder
         )
         self.log(f"Downloading {url}")
         proc = self._popen(cmd)
@@ -725,10 +754,13 @@ class Job:
                     continue  # ffmpeg ends each block of progress lines with progress=
                 if not cut_started and self.section:
                     cut_started = True
-                    self.log(
-                        "Cutting the clip. It's re-encoded so the cut is exact, which can take "
-                        "a while for long or high-resolution clips."
-                    )
+                    if encoder:
+                        self.log(f"Cutting the clip with {encoder.label}. It's re-encoded so the cut is exact.")
+                    else:
+                        self.log(
+                            "Cutting the clip on the CPU. It's re-encoded so the cut is exact, which can "
+                            "take a while for long or high-resolution clips."
+                        )
                 label, pct = cut.status("Cutting the clip" if self.section else "Downloading",
                                         self._clip_length(paths_file))
                 self.progress(label, pct)
@@ -752,7 +784,12 @@ class Job:
         if self._cancel.is_set():
             raise Cancelled()
         if proc.returncode != 0:
-            raise RuntimeError(last_error or f"yt-dlp exited with code {proc.returncode}")
+            message = last_error or f"yt-dlp exited with code {proc.returncode}"
+            # yt-dlp reports a failed ffmpeg run as "ffmpeg exited with code N".
+            # With a hardware encoder that's worth one more try on the CPU.
+            if encoder and "ffmpeg exited" in message:
+                raise CutFailed(message)
+            raise RuntimeError(message)
         try:
             lines = paths_file.read_text(encoding="utf-8").splitlines()
         except OSError:
