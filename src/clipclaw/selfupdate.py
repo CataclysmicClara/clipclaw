@@ -51,18 +51,26 @@ def fetch_latest() -> Tuple[str, str]:
     return version, wheel
 
 
+def status() -> Tuple[str, Optional[str], Optional[str]]:
+    """(state, newest version, wheel_url). state is "newer", "current",
+    "error" (offline, PyPI down or anything odd) or "off" (turned off with
+    CLIPCLAW_NO_SELF_UPDATE). Never raises."""
+    if os.environ.get("CLIPCLAW_NO_SELF_UPDATE"):
+        return "off", None, None
+    try:
+        version, wheel = fetch_latest()
+    except Exception:
+        return "error", None, None
+    return ("newer" if is_newer(version) else "current"), version, wheel
+
+
 def check() -> Optional[Tuple[str, str]]:
     """(version, wheel_url) if a newer release exists, else None.
 
     Never raises: offline, PyPI down or anything odd means no prompt.
     """
-    if os.environ.get("CLIPCLAW_NO_SELF_UPDATE"):
-        return None
-    try:
-        version, wheel = fetch_latest()
-    except Exception:
-        return None
-    return (version, wheel) if is_newer(version) else None
+    state, version, wheel = status()
+    return (version, wheel) if state == "newer" and version and wheel else None
 
 
 # --------------------------------------------------------------------------

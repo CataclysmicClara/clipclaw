@@ -34,6 +34,10 @@ The first launch downloads about 150 MB of tools, so give it a minute. Later lau
 2. Pick a folder to save to.
 3. Choose your options and press **Download**.
 
+The status line under the buttons shows the progress of the current step with a time left: downloading, cutting a clip and converting. With several links it starts with `[3/12]`.
+
+The log box says in plain words what yt-dlp is doing, for example "Asking YouTube which formats it offers, posing as its Samsung TV app" instead of "Downloading tv samsung player API JSON". Warnings and errors always show as yt-dlp wrote them. Tick **Show yt-dlp's own messages** under the log to see the original lines. Bug reports always include the original lines, whichever view you have on.
+
 ### Options
 
 | Option | Default | What it does |
@@ -60,6 +64,8 @@ If some links in a batch fail, the status line says how many and **Retry failed 
 Tick **Only part of the video**, then type a start and an end time as seconds (`90`), `m:ss` (`1:30`) or `h:mm:ss` (`1:02:03`). Leave the start blank to begin at 0:00, or the end blank to go to the end. The times apply to every link in the batch. While the box is unticked, the time fields are greyed out and ignored.
 
 The cut is exact to the frame, which means yt-dlp re-encodes the clip. The file name gets the times added, for example `My video [abc123] [1m00s-2m30s].mp4`, so a clip never replaces the full video or another clip. With conversion off and **Highest quality available**, clips are saved as MKV with H.264, because re-encoding to WebM (VP9) is very slow.
+
+Re-encoding a long or high-resolution clip takes a while, sometimes longer than the clip itself on an older PC. While it runs, the status line shows "Cutting the clip" with a percentage and the time left. If yt-dlp can't tell how long the video is, it shows how much of the clip is done instead.
 
 ### Playlists and channels
 
@@ -148,7 +154,7 @@ ntfy turns a message over 4 KB into an attachment. If a line has `"attachment_fi
 
 ## Updating the app itself
 
-ClipClaw checks PyPI for a newer version of itself when it opens. If there is one, you can choose **Update** or stay on your current version. On Windows, Update closes ClipClaw and runs the installer in a new window. On macOS and Linux, it upgrades with pip and restarts the app. If you're offline, it skips the check without a message.
+ClipClaw checks PyPI for a newer version of itself when it opens, and again when you press **Check for updates**, which checks the tools at the same time. The first line of the Tools box shows your version and whether a newer one is out. If there is one, you can choose **Update** or stay on your current version. On Windows, Update closes ClipClaw and runs the installer in a new window. On macOS and Linux, it upgrades with pip and restarts the app. If you're offline, it skips the check without a message.
 
 You can also update by hand. On Windows, run `install-clipclaw.bat` again. `pipx upgrade clipclaw` doesn't work for a copy the installer set up, because the installer pins the exact release file it downloaded. On macOS and Linux, if you installed with `pipx install clipclaw`, run `pipx upgrade clipclaw`.
 

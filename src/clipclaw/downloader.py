@@ -42,7 +42,7 @@ TARGET_W, TARGET_H, TARGET_FPS = 1920, 1080, 50
 PLUGIN_DIR = Path(__file__).with_name("ytdlp_plugins")
 
 Log = Callable[[str], None]
-Progress = Callable[[str, float], None]  # (stage label, percent 0-100)
+Progress = Callable[[str, Optional[float]], None]  # (stage label, percent 0-100 or None if unknown)
 
 
 class Cancelled(Exception):
@@ -159,6 +159,53 @@ def build_ytdlp_list_command(tools: Tools, url: str, settings: Settings) -> List
     ]
 
 
+def duration_file(paths_file: Path) -> Path:
+    return paths_file.with_name("duration.txt")
+
+
+class FfmpegProgress:
+    """Reads the key=value lines that ffmpeg's -progress option writes."""
+
+    # ffmpeg pads some values, for example "speed= 5.3x".
+    KEY_RE = re.compile(r"[a-z][a-z0-9_]*= *\S*")
+
+    def __init__(self) -> None:
+        self.seconds = 0.0
+        self.speed: Optional[float] = None
+
+    def feed(self, line: str) -> bool:
+        """Take one line. True if it was a progress line (not for the log)."""
+        if not self.KEY_RE.fullmatch(line):
+            return False
+        key, _, value = line.partition("=")
+        value = value.strip()
+        if key in ("out_time_us", "out_time_ms") and value.isdigit():
+            # Both are in microseconds, despite the name.
+            self.seconds = int(value) / 1_000_000
+        elif key == "speed":
+            try:
+                self.speed = float(value.rstrip("x"))
+            except ValueError:
+                self.speed = None
+        return True
+
+    def status(self, label: str, total: Optional[float]) -> Tuple[str, Optional[float]]:
+        """A status line and a percentage (None if the length is unknown)."""
+        if not total or total <= 0:
+            return f"{label}  {_mmss(self.seconds)} done", None
+        pct = min(100.0, self.seconds / total * 100)
+        if self.speed and self.speed > 0:
+            label += f"  ETA {_mmss(max(0.0, total - self.seconds) / self.speed)}"
+        return label, pct
+
+
+def _mmss(seconds: float) -> str:
+    whole = int(seconds)
+    h, rest = divmod(whole, 3600)
+    m, sec = divmod(rest, 60)
+    return f"{h}:{m:02d}:{sec:02d}" if h else f"{m}:{sec:02d}"
+
+
 def build_ytdlp_command(
     tools: Tools,
     url: str,
@@ -180,8 +227,10 @@ def build_ytdlp_command(
         str(tools.ffmpeg.parent),
         # When yt-dlp downloads with ffmpeg (sections, some live streams),
         # keep ffmpeg's banner and encoder statistics out of the log.
+        # -progress makes ffmpeg write out_time_us= and speed= lines to the
+        # same output we read, so clip downloads get a percentage and ETA.
         "--downloader-args",
-        "ffmpeg:-hide_banner -loglevel error",
+        "ffmpeg:-hide_banner -loglevel error -nostats -progress pipe:1",
         "--progress-template",
         f"download:{PROGRESS_PREFIX} %(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
         "--print-to-file",
@@ -212,6 +261,8 @@ def build_ytdlp_command(
         # Without --force-keyframes-at-cuts the clip starts at the nearest
         # keyframe, which can be several seconds early.
         cmd += ["--download-sections", section.ytdlp_arg(), "--force-keyframes-at-cuts"]
+        # The video's length, for the progress of a clip that runs to the end.
+        cmd += ["--print-to-file", "before_dl:%(duration)s", str(duration_file(paths_file))]
     cmd += ["--", url]
     return cmd
 
@@ -662,11 +713,26 @@ class Job:
         self.log(f"Downloading {url}")
         proc = self._popen(cmd)
         last_error = ""
+        cut = FfmpegProgress()
+        cut_started = False
         assert proc.stdout is not None
         for line in proc.stdout:
             if self._cancel.is_set():
                 break
             line = line.rstrip()
+            if cut.feed(line):
+                if not line.startswith("progress="):
+                    continue  # ffmpeg ends each block of progress lines with progress=
+                if not cut_started and self.section:
+                    cut_started = True
+                    self.log(
+                        "Cutting the clip. It's re-encoded so the cut is exact, which can take "
+                        "a while for long or high-resolution clips."
+                    )
+                label, pct = cut.status("Cutting the clip" if self.section else "Downloading",
+                                        self._clip_length(paths_file))
+                self.progress(label, pct)
+                continue
             if line.startswith(PROGRESS_PREFIX):
                 pct, _, rest = line[len(PROGRESS_PREFIX):].strip().partition("|")
                 speed, _, eta = rest.partition("|")
@@ -678,7 +744,7 @@ class Job:
                 continue
             if line.startswith("ERROR:"):
                 last_error = line
-            if "%(filepath)s" in line:
+            if "Writing '%(" in line:
                 continue  # yt-dlp announcing our --print-to-file, not useful
             if line:
                 self.log(line)
@@ -695,6 +761,19 @@ class Job:
         if not files:
             raise RuntimeError("yt-dlp finished but reported no file")
         return files
+
+    def _clip_length(self, paths_file: Path) -> Optional[float]:
+        """Seconds in the clip being cut, or None if unknown."""
+        if not self.section:
+            return None
+        end = self.section.end
+        try:
+            duration = float(duration_file(paths_file).read_text(encoding="utf-8").split()[0])
+        except (OSError, ValueError, IndexError):
+            duration = None
+        if duration is not None:
+            end = duration if end is None else min(end, duration)
+        return None if end is None else end - self.section.start
 
     def _convert(self, src: Path, dst: Path) -> None:
         info = probe(self.tools.ffprobe, src)
@@ -722,16 +801,16 @@ class Job:
         cmd = build_ffmpeg_command(self.tools.ffmpeg, src, dst, info, self.settings.vertical, encoder)
         proc = self._popen(cmd)
         tail: List[str] = []
+        state = FfmpegProgress()
         assert proc.stdout is not None
         for line in proc.stdout:
             if self._cancel.is_set():
                 break
             line = line.strip()
-            match = re.match(r"out_time_(?:us|ms)=(\d+)", line)
-            if match and info.duration > 0:
-                seconds = int(match.group(1)) / 1_000_000
-                self.progress("Converting to 1080p50", min(100.0, seconds / info.duration * 100))
-            elif "=" not in line and line:
+            if state.feed(line):
+                if line.startswith("progress="):
+                    self.progress(*state.status("Converting to 1080p50", info.duration))
+            elif line:
                 tail = (tail + [line])[-5:]
         self._finish(proc)
         if self._cancel.is_set():
