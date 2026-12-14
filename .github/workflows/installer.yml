@@ -18,7 +18,7 @@ jobs:
       CLIPCLAW_NONINTERACTIVE: "1"
       CLIPCLAW_DESKTOP_SHORTCUT: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Note the latest release before installing
         # A release published while this job runs would otherwise look like
         # the installer picking an old version.
