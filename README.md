@@ -46,7 +46,7 @@ The first launch downloads about 150 MB of tools, so give it a minute. Later lau
 | Use the graphics card when it can | On | Only applies when converting. Converts with the graphics card's video encoder if this computer has one that works (see below), which is several times faster than the CPU. |
 | Audio only: MP3 / M4A | Off, MP3 | Saves just the sound. MP3 is the highest VBR quality. M4A keeps the site's AAC audio as it is when there is one, so nothing is re-encoded. Turns conversion off. |
 | Download whole playlists and channels | Off | Downloads every video in a playlist or channel link. With it off, a link like `watch?v=...&list=...` gets only that one video. |
-| Cookies from | Don't use cookies | Lets yt-dlp use your sign-in from a browser (see below). |
+| Use cookies from | Off, Firefox | Lets yt-dlp use your sign-in from a browser (see below). The box is off every time the app opens. The browser you picked last time is remembered. |
 | Only part of the video | Off | Downloads only the part between the two times (see below). Not saved: it's off and blank every time the app opens. |
 
 Your settings are saved and come back next time you open the app.
@@ -67,7 +67,7 @@ With **Download whole playlists and channels** on, ClipClaw first asks yt-dlp fo
 
 ### Cookies
 
-Some videos only play when you're signed in: age-restricted YouTube videos, members-only videos, and paywalled News Corp videos. Sign in to the site in your browser, pick that browser under **Cookies from**, and yt-dlp reads your cookies from it.
+Some videos only play when you're signed in: age-restricted YouTube videos, members-only videos, and paywalled News Corp videos. Sign in to the site in your browser, tick **Use cookies from** and pick that browser, and yt-dlp reads your cookies from it. While the box is unticked, no cookies are used.
 
 - Firefox works best on every system.
 - On Windows, Chrome, Edge and other Chromium browsers lock and encrypt their cookies in a way yt-dlp often can't read. If you see an error about the cookie database or decryption in the log, use Firefox for that site instead.

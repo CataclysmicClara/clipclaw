@@ -25,7 +25,6 @@ from .settings import (
 )
 
 POLL_MS = 80
-NO_COOKIES = "Don't use cookies"
 
 # A link to download, and whether to split it into one link per video
 # first when "Download whole playlists" is on.
@@ -173,19 +172,23 @@ class App:
             command=self._on_option_change,
         ).grid(row=5, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
-        ttk.Label(opt_box, text="Cookies from:").grid(row=6, column=0, sticky="w", pady=(6, 0))
+        # Off every time the app opens, like "Only part of the video". The
+        # browser picked last time is remembered.
+        self.cookies_on_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            opt_box, text="Use cookies from:", variable=self.cookies_on_var,
+            command=self._apply_option_states,
+        ).grid(row=6, column=0, sticky="w", pady=(6, 0))
         browsers = [b for b in COOKIE_BROWSERS if b != "safari" or paths.system() == "macos"]
         self.cookie_names = {b.capitalize(): b for b in browsers}
         current = self.settings.cookies_browser
-        self.cookies_var = tk.StringVar(
-            value=current.capitalize() if current in browsers else NO_COOKIES
-        )
-        cookies = ttk.Combobox(
+        self.cookies_var = tk.StringVar(value=(current if current in browsers else "firefox").capitalize())
+        self.cookies_box = ttk.Combobox(
             opt_box, textvariable=self.cookies_var, state="readonly", width=18,
-            values=[NO_COOKIES] + list(self.cookie_names),
+            values=list(self.cookie_names),
         )
-        cookies.grid(row=6, column=1, sticky="w", pady=(6, 0))
-        cookies.bind("<<ComboboxSelected>>", lambda e: self._on_option_change())
+        self.cookies_box.grid(row=6, column=1, sticky="w", pady=(6, 0))
+        self.cookies_box.bind("<<ComboboxSelected>>", lambda e: self._on_option_change())
         ttk.Label(
             opt_box,
             text="For age-restricted or members-only videos. Sign in to the site in that browser "
@@ -259,6 +262,8 @@ class App:
         enable([self.best_rb, self.mp4_rb], not audio and not self.convert_var.get())
         enable([self.mp3_rb, self.m4a_rb], audio)
         enable([self.start_entry, self.end_entry], self.section_var.get())
+        # "readonly" keeps the box a drop-down list when it's enabled.
+        self.cookies_box.state(["!disabled", "readonly"] if self.cookies_on_var.get() else ["disabled"])
 
     def _on_option_change(self) -> None:
         self._apply_option_states()
@@ -595,6 +600,8 @@ class App:
                 return
         self._save_settings()
         snapshot = settings_mod.Settings(**vars(self.settings))
+        if not self.cookies_on_var.get():
+            snapshot.cookies_browser = ""
         self.job = Job(
             self.tools,
             snapshot,
