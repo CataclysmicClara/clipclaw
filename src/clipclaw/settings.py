@@ -11,6 +11,11 @@ QUALITY_BEST = "best"
 QUALITY_MP4 = "mp4"
 VERTICAL_ROTATE = "rotate"
 VERTICAL_PILLARBOX = "pillarbox"
+AUDIO_MP3 = "mp3"
+AUDIO_M4A = "m4a"
+
+# Browsers yt-dlp can read cookies from. "" means don't use cookies.
+COOKIE_BROWSERS = ("firefox", "chrome", "edge", "brave", "opera", "vivaldi", "chromium", "safari")
 
 
 @dataclass
@@ -20,6 +25,11 @@ class Settings:
     quality: str = QUALITY_BEST
     vertical: str = VERTICAL_ROTATE
     feedback_name: str = ""
+    gpu_encode: bool = True
+    audio_only: bool = False
+    audio_format: str = AUDIO_MP3
+    playlists: bool = False
+    cookies_browser: str = ""
 
     def __post_init__(self) -> None:
         if not self.output_dir:
@@ -28,6 +38,15 @@ class Settings:
             self.quality = QUALITY_BEST
         if self.vertical not in (VERTICAL_ROTATE, VERTICAL_PILLARBOX):
             self.vertical = VERTICAL_ROTATE
+        if self.audio_format not in (AUDIO_MP3, AUDIO_M4A):
+            self.audio_format = AUDIO_MP3
+        if self.cookies_browser not in COOKIE_BROWSERS:
+            self.cookies_browser = ""
+
+    @property
+    def converting(self) -> bool:
+        """True when downloads get the 1080p50 conversion."""
+        return self.convert_1080p50 and not self.audio_only
 
 
 def _file():
