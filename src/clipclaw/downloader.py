@@ -11,12 +11,14 @@ import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
-from .settings import QUALITY_MP4, VERTICAL_ROTATE, Settings
+from . import paths
+from .settings import AUDIO_M4A, QUALITY_MP4, VERTICAL_ROTATE, Settings
 
 OUTPUT_TEMPLATE = "%(title).150B [%(id)s].%(ext)s"
 PROGRESS_PREFIX = "RGPROG"
+ENTRY_PREFIX = "CLIPCLAW_ENTRY"
 
 # Formats for each mode.
 #
@@ -30,6 +32,10 @@ FORMAT_BEST = "bv*+ba/b"
 # Highest MP4: best H.264/AV1 MP4 video with M4A audio, falling back to any
 # format remuxed into MP4.
 FORMAT_MP4 = "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b"
+# Audio only: the best audio stream. For M4A, prefer one that already is
+# M4A so yt-dlp only has to remux it.
+FORMAT_AUDIO = "ba/b"
+FORMAT_AUDIO_M4A = "ba[ext=m4a]/ba/b"
 
 TARGET_W, TARGET_H, TARGET_FPS = 1920, 1080, 50
 
@@ -56,21 +62,126 @@ class Tools:
 
 
 # --------------------------------------------------------------------------
+# Sections ("only part of the video")
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Section:
+    start: float  # seconds
+    end: Optional[float]  # seconds, or None for the end of the video
+
+    def ytdlp_arg(self) -> str:
+        end = "inf" if self.end is None else _num(self.end)
+        return f"*{_num(self.start)}-{end}"
+
+    def label(self) -> str:
+        """For file names, so a clip never replaces the full video or
+        another clip. No colons: Windows doesn't allow them."""
+        end = "end" if self.end is None else _clock(self.end)
+        return f"{_clock(self.start)}-{end}"
+
+
+def _num(seconds: float) -> str:
+    return f"{seconds:g}" if seconds != int(seconds) else str(int(seconds))
+
+
+def _clock(seconds: float) -> str:
+    whole = int(seconds)
+    frac = seconds - whole
+    h, rest = divmod(whole, 3600)
+    m, sec = divmod(rest, 60)
+    sec_text = f"{sec + frac:05.2f}".rstrip("0").rstrip(".") if frac else f"{sec:02d}"
+    if h:
+        return f"{h}h{m:02d}m{sec_text}s"
+    return f"{m}m{sec_text}s"
+
+
+def parse_time(text: str) -> Optional[float]:
+    """Turn "90", "1:30", "1:02:03" or "1:30.5" into seconds. Blank gives None.
+
+    Raises ValueError for anything else.
+    """
+    text = text.strip()
+    if not text:
+        return None
+    parts = text.split(":")
+    if len(parts) > 3 or not all(re.fullmatch(r"\d+(\.\d+)?", p) for p in parts):
+        raise ValueError(f"\"{text}\" isn't a time. Use seconds, m:ss or h:mm:ss.")
+    if any("." in p for p in parts[:-1]) or any(float(p) >= 60 for p in parts[1:]):
+        raise ValueError(f"\"{text}\" isn't a time. Use seconds, m:ss or h:mm:ss.")
+    seconds = 0.0
+    for p in parts:
+        seconds = seconds * 60 + float(p)
+    return seconds
+
+
+def parse_section(start_text: str, end_text: str) -> Optional[Section]:
+    """Both blank means the whole video (None). Raises ValueError."""
+    start = parse_time(start_text)
+    end = parse_time(end_text)
+    if start is None and end is None:
+        return None
+    start = start or 0.0
+    if end is not None and end <= start:
+        raise ValueError("The end time has to be after the start time.")
+    return Section(start, end)
+
+
+# --------------------------------------------------------------------------
 # yt-dlp command
 # --------------------------------------------------------------------------
 
 
+def _common_ytdlp_args(tools: Tools, settings: Settings) -> List[str]:
+    cmd = [str(tools.ytdlp), "--ignore-config", "--newline", "--no-colors"]
+    if tools.deno:
+        cmd += ["--js-runtimes", f"deno:{tools.deno}"]
+    # Our own extractors (for sites yt-dlp doesn't handle yet) ship as a
+    # yt-dlp plugin folder inside this package.
+    if PLUGIN_DIR.is_dir():
+        cmd += ["--plugin-dirs", str(PLUGIN_DIR)]
+    if settings.cookies_browser:
+        cmd += ["--cookies-from-browser", settings.cookies_browser]
+    return cmd
+
+
+def build_ytdlp_list_command(tools: Tools, url: str, settings: Settings) -> List[str]:
+    """List the videos in a playlist or channel, one ENTRY_PREFIX line each,
+    without downloading anything. A single video gives one line."""
+    return _common_ytdlp_args(tools, settings) + [
+        "--yes-playlist",
+        "--flat-playlist",
+        "--print",
+        f"{ENTRY_PREFIX} %(webpage_url)s",
+        "--",
+        url,
+    ]
+
+
 def build_ytdlp_command(
-    tools: Tools, url: str, settings: Settings, dest_dir: Path, paths_file: Path
+    tools: Tools,
+    url: str,
+    settings: Settings,
+    dest_dir: Path,
+    paths_file: Path,
+    section: Optional[Section] = None,
+    whole_playlist: bool = False,
 ) -> List[str]:
-    cmd = [
-        str(tools.ytdlp),
-        "--ignore-config",
-        "--no-playlist",
-        "--newline",
-        "--no-colors",
+    template = OUTPUT_TEMPLATE
+    if section:
+        template = OUTPUT_TEMPLATE.replace(".%(ext)s", f" [{section.label()}].%(ext)s")
+    cmd = _common_ytdlp_args(tools, settings) + [
+        # Playlists are normally split into one link per video first (see
+        # Job.expand), so each video is its own item that can fail and be
+        # retried on its own.
+        "--yes-playlist" if whole_playlist else "--no-playlist",
         "--ffmpeg-location",
         str(tools.ffmpeg.parent),
+        # When yt-dlp downloads with ffmpeg (sections, some live streams),
+        # keep ffmpeg's banner and encoder statistics out of the log.
+        "--downloader-args",
+        "ffmpeg:-hide_banner -loglevel error",
         "--progress-template",
         f"download:{PROGRESS_PREFIX} %(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
         "--print-to-file",
@@ -79,20 +190,28 @@ def build_ytdlp_command(
         "-P",
         str(dest_dir),
         "-o",
-        OUTPUT_TEMPLATE,
+        template,
     ]
-    if tools.deno:
-        cmd += ["--js-runtimes", f"deno:{tools.deno}"]
-    # Our own extractors (for sites yt-dlp doesn't handle yet) ship as a
-    # yt-dlp plugin folder inside this package.
-    if PLUGIN_DIR.is_dir():
-        cmd += ["--plugin-dirs", str(PLUGIN_DIR)]
-    if settings.convert_1080p50:
+    if settings.audio_only:
+        if settings.audio_format == AUDIO_M4A:
+            cmd += ["-f", FORMAT_AUDIO_M4A, "-x", "--audio-format", "m4a"]
+        else:
+            cmd += ["-f", FORMAT_AUDIO, "-x", "--audio-format", "mp3", "--audio-quality", "0"]
+        cmd += ["--embed-metadata"]
+    elif settings.convert_1080p50:
         cmd += ["-f", FORMAT_CONVERT, "-S", SORT_CONVERT, "--merge-output-format", "mkv"]
     elif settings.quality == QUALITY_MP4:
         cmd += ["-f", FORMAT_MP4, "--merge-output-format", "mp4", "--remux-video", "mp4"]
     else:
         cmd += ["-f", FORMAT_BEST]
+        if section:
+            # An exact cut means re-encoding, and ffmpeg's default encoder
+            # for WebM is VP9, which is very slow. MKV gets H.264 instead.
+            cmd += ["--merge-output-format", "mkv"]
+    if section:
+        # Without --force-keyframes-at-cuts the clip starts at the nearest
+        # keyframe, which can be several seconds early.
+        cmd += ["--download-sections", section.ytdlp_arg(), "--force-keyframes-at-cuts"]
     cmd += ["--", url]
     return cmd
 
@@ -173,8 +292,141 @@ def video_filter(info: VideoInfo, vertical_mode: str) -> str:
     return ",".join(steps)
 
 
+@dataclass(frozen=True)
+class Encoder:
+    name: str  # ffmpeg's encoder name
+    label: str  # for the log
+    args: Tuple[str, ...]
+
+    @property
+    def gpu(self) -> bool:
+        return self.name != "libx264"
+
+
+X264 = Encoder(
+    "libx264",
+    "x264 on the CPU",
+    ("-c:v", "libx264", "-preset", "medium", "-crf", "18", "-profile:v", "high", "-level:v", "4.2"),
+)
+# Settings aimed at roughly the look of x264 at CRF 18. Hardware encoders
+# need a few more bits than x264 for the same quality.
+NVENC = Encoder(
+    "h264_nvenc",
+    "the NVIDIA graphics card (NVENC)",
+    ("-c:v", "h264_nvenc", "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", "19", "-b:v", "0",
+     "-profile:v", "high"),
+)
+QSV = Encoder(
+    "h264_qsv",
+    "Intel Quick Sync",
+    ("-c:v", "h264_qsv", "-preset", "medium", "-global_quality", "20", "-profile:v", "high"),
+)
+AMF = Encoder(
+    "h264_amf",
+    "the AMD graphics card (AMF)",
+    ("-c:v", "h264_amf", "-quality", "quality", "-rc", "cqp", "-qp_i", "18", "-qp_p", "20", "-qp_b", "22",
+     "-profile:v", "high"),
+)
+# Constant-quality mode only works on Apple Silicon, so use a bitrate. 12
+# Mbit/s is plenty for 1080p50.
+VIDEOTOOLBOX = Encoder(
+    "h264_videotoolbox",
+    "the Mac's video encoder (VideoToolbox)",
+    ("-c:v", "h264_videotoolbox", "-b:v", "12M", "-profile:v", "high"),
+)
+
+
+def gpu_candidates(sysname: str) -> List[Encoder]:
+    if sysname == "macos":
+        return [VIDEOTOOLBOX]
+    if sysname == "windows":
+        return [NVENC, QSV, AMF]
+    return [NVENC, QSV]
+
+
+def listed_encoders(ffmpeg_encoders_output: str) -> set:
+    """Encoder names from `ffmpeg -encoders`. Lines look like
+    " V....D h264_nvenc           NVIDIA NVENC H.264 encoder"."""
+    names = set()
+    for line in ffmpeg_encoders_output.splitlines():
+        parts = line.split()
+        if (
+            len(parts) >= 2
+            and re.fullmatch(r"[VAS][A-Z.]{5}", parts[0])
+            and re.fullmatch(r"\w[\w-]*", parts[1])
+        ):
+            names.add(parts[1])
+    return names
+
+
+def _encoders_output(ffmpeg: Path) -> str:
+    try:
+        return subprocess.run(
+            [str(ffmpeg), "-hide_banner", "-encoders"], capture_output=True, text=True,
+            stdin=subprocess.DEVNULL, timeout=30, creationflags=_no_window(), check=False,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _test_encoder(ffmpeg: Path, enc: Encoder) -> bool:
+    """Encode one second of black 1080p50 to nowhere. Being listed only
+    means ffmpeg was built with the encoder, not that this PC has the
+    hardware and driver for it."""
+    cmd = [
+        str(ffmpeg), "-hide_banner", "-loglevel", "error", "-nostdin",
+        "-f", "lavfi", "-i", f"color=c=black:s={TARGET_W}x{TARGET_H}:r={TARGET_FPS}",
+        "-t", "1", "-vf", "format=yuv420p", *enc.args, "-g", "100", "-an", "-f", "null", "-",
+    ]
+    try:
+        r = subprocess.run(
+            cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+            timeout=30, creationflags=_no_window(), check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
+
+
+_encoder_cache: Dict[str, Encoder] = {}
+_encoder_lock = threading.Lock()
+
+
+def pick_encoder(ffmpeg: Path, use_gpu: bool, log: Optional[Log] = None) -> Encoder:
+    """The first hardware encoder that works on this computer, else x264.
+
+    Checked once per ffmpeg binary per session, which takes a second or
+    two.
+    """
+    if not use_gpu:
+        return X264
+    key = str(ffmpeg)
+    with _encoder_lock:
+        if key in _encoder_cache:
+            return _encoder_cache[key]
+        chosen = X264
+        listed = listed_encoders(_encoders_output(ffmpeg))
+        for enc in gpu_candidates(paths.system()):
+            if enc.name in listed and _test_encoder(ffmpeg, enc):
+                chosen = enc
+                break
+        if log:
+            if chosen.gpu:
+                log(f"Converting with {chosen.label}.")
+            else:
+                log("No graphics card encoder works here, so converting with x264 on the CPU.")
+        _encoder_cache[key] = chosen
+        return chosen
+
+
+def forget_encoder(ffmpeg: Path) -> None:
+    """Use x264 for the rest of the session after a hardware encode failed."""
+    with _encoder_lock:
+        _encoder_cache[str(ffmpeg)] = X264
+
+
 def build_ffmpeg_command(
-    ffmpeg: Path, src: Path, dst: Path, info: VideoInfo, vertical_mode: str
+    ffmpeg: Path, src: Path, dst: Path, info: VideoInfo, vertical_mode: str, encoder: Encoder = X264
 ) -> List[str]:
     cmd = [
         str(ffmpeg),
@@ -193,16 +445,7 @@ def build_ffmpeg_command(
     cmd += [
         "-vf",
         video_filter(info, vertical_mode),
-        "-c:v",
-        "libx264",
-        "-preset",
-        "medium",
-        "-crf",
-        "18",
-        "-profile:v",
-        "high",
-        "-level:v",
-        "4.2",
+        *encoder.args,
         "-g",
         "100",
     ]
@@ -279,9 +522,12 @@ def _kill_tree(proc: subprocess.Popen) -> None:
 class Job:
     """Downloads one URL. Call run() from a worker thread."""
 
-    def __init__(self, tools: Tools, settings: Settings, log: Log, progress: Progress):
+    def __init__(
+        self, tools: Tools, settings: Settings, log: Log, progress: Progress, section: Optional[Section] = None
+    ):
         self.tools = tools
         self.settings = settings
+        self.section = section
         self.log = log
         self.progress = progress
         self._proc: Optional[subprocess.Popen] = None
@@ -338,7 +584,45 @@ class Job:
         with self._lock:
             self._proc = None
 
-    def run(self, url: str) -> List[Path]:
+    def expand(self, url: str) -> List[Tuple[str, bool]]:
+        """Split a playlist or channel link into one link per video.
+
+        Returns (link, whole_playlist) pairs. A link that isn't a playlist
+        comes back as it is. If yt-dlp can't give a plain link for every
+        video, the playlist comes back as one item that yt-dlp downloads
+        in one go.
+        """
+        cmd = build_ytdlp_list_command(self.tools, url, self.settings)
+        self.log(f"Reading {url}")
+        proc = self._popen(cmd)
+        entries: List[str] = []
+        last_error = ""
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            if self._cancel.is_set():
+                break
+            line = line.rstrip()
+            if line.startswith(ENTRY_PREFIX):
+                entries.append(line[len(ENTRY_PREFIX):].strip())
+                continue
+            if line.startswith("ERROR:"):
+                last_error = line
+            if line:
+                self.log(line)
+        self._finish(proc)
+        if self._cancel.is_set():
+            raise Cancelled()
+        if not entries:
+            raise RuntimeError(last_error or f"yt-dlp exited with code {proc.returncode}")
+        if len(entries) == 1:
+            return [(url, False)]
+        if not all(e.startswith(("https://", "http://")) for e in entries):
+            self.log("Couldn't list this playlist video by video, so downloading it in one go.")
+            return [(url, True)]
+        self.log(f"Found {len(entries)} videos.")
+        return [(e, False) for e in entries]
+
+    def run(self, url: str, whole_playlist: bool = False) -> List[Path]:
         if self._cancel.is_set():
             raise Cancelled()
         out_dir = Path(self.settings.output_dir).expanduser()
@@ -353,9 +637,10 @@ class Job:
             paths_file = tmpdir / "files.txt"
             # When converting, download into the temp folder so only the
             # finished MP4 lands in the output folder.
-            dl_dir = tmpdir if self.settings.convert_1080p50 else out_dir
-            files = self._download(url, dl_dir, paths_file)
-            if not self.settings.convert_1080p50:
+            converting = self.settings.converting
+            dl_dir = tmpdir if converting else out_dir
+            files = self._download(url, dl_dir, paths_file, whole_playlist)
+            if not converting:
                 return files
             results = []
             for i, src in enumerate(files):
@@ -370,8 +655,10 @@ class Job:
                 results.append(dst)
             return results
 
-    def _download(self, url: str, dest: Path, paths_file: Path) -> List[Path]:
-        cmd = build_ytdlp_command(self.tools, url, self.settings, dest, paths_file)
+    def _download(self, url: str, dest: Path, paths_file: Path, whole_playlist: bool = False) -> List[Path]:
+        cmd = build_ytdlp_command(
+            self.tools, url, self.settings, dest, paths_file, self.section, whole_playlist
+        )
         self.log(f"Downloading {url}")
         proc = self._popen(cmd)
         last_error = ""
@@ -416,7 +703,23 @@ class Job:
         if info.vertical:
             how = ", rotating" if self.settings.vertical == VERTICAL_ROTATE else ", pillarboxing"
         self.log(f"Converting to 1080p50 ({info.width}x{info.height} {kind}{how})")
-        cmd = build_ffmpeg_command(self.tools.ffmpeg, src, dst, info, self.settings.vertical)
+        encoder = pick_encoder(self.tools.ffmpeg, self.settings.gpu_encode, self.log)
+        if self._cancel.is_set():
+            raise Cancelled()
+        error = self._run_ffmpeg(src, dst, info, encoder)
+        if error and encoder.gpu:
+            # Drivers can refuse a particular video even when the test
+            # encode worked. x264 always works, just slower.
+            self.log(f"Converting with {encoder.label} failed ({error}). Trying again with x264.")
+            forget_encoder(self.tools.ffmpeg)
+            error = self._run_ffmpeg(src, dst, info, X264)
+        if error:
+            raise RuntimeError("ffmpeg failed: " + error)
+        self.progress("Done", 100.0)
+
+    def _run_ffmpeg(self, src: Path, dst: Path, info: VideoInfo, encoder: Encoder) -> Optional[str]:
+        """Convert src to dst. Returns None on success or a short error."""
+        cmd = build_ffmpeg_command(self.tools.ffmpeg, src, dst, info, self.settings.vertical, encoder)
         proc = self._popen(cmd)
         tail: List[str] = []
         assert proc.stdout is not None
@@ -436,8 +739,8 @@ class Job:
             raise Cancelled()
         if proc.returncode != 0:
             dst.unlink(missing_ok=True)
-            raise RuntimeError("ffmpeg failed: " + (" / ".join(tail) or f"code {proc.returncode}"))
-        self.progress("Done", 100.0)
+            return " / ".join(tail) or f"code {proc.returncode}"
+        return None
 
 
 def find_tools() -> Optional[Tools]:
@@ -449,4 +752,4 @@ def find_tools() -> Optional[Tools]:
     return Tools(ytdlp, ffmpeg, ffprobe, find_tool("deno"))
 
 
-__all__ = ["Job", "Tools", "Cancelled", "find_tools"]
+__all__ = ["Job", "Tools", "Cancelled", "Section", "find_tools", "parse_section"]

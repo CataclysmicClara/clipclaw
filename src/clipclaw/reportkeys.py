@@ -5,6 +5,7 @@ clipclaw-keys show      print the public key for an existing private key
 clipclaw-decrypt        read and decrypt the reports on the ntfy topic
 clipclaw-decrypt --paste    decrypt one report copied to the clipboard
 clipclaw-decrypt FILE       decrypt reports saved in a text file
+clipclaw-decrypt --json PATH    decrypt an archive of the topic saved as JSON Lines
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import sys
 import unicodedata
 import urllib.request
 from pathlib import Path
-from typing import List
+from typing import Iterator, List, Optional, Tuple
 
 from . import feedback, reportcrypto
 
@@ -151,6 +152,101 @@ def _fetch_topic(url: str) -> list:
     return [m for m in (json.loads(l) for l in lines if l.strip()) if m.get("event") == "message"]
 
 
+def _header(when: float, title: str) -> str:
+    try:
+        stamp = datetime.datetime.fromtimestamp(when or 0).strftime("%Y-%m-%d %H:%M")
+    except (OverflowError, OSError, ValueError, TypeError):
+        stamp = "unknown time"
+    title = safe_text(title or "(no title)").replace("\n", " ")
+    return f"===== {stamp}  {title} ====="
+
+
+def _archive_files(path: Path) -> Tuple[Path, List[Path]]:
+    """The archive folder and the JSON Lines files to read, oldest first.
+
+    PATH can be one file, or a folder of monthly messages-YYYY-MM.jsonl
+    files. Attachment paths in the archive are relative to the folder.
+    """
+    if path.is_dir():
+        files = sorted(path.glob("messages-*.jsonl")) or sorted(path.glob("*.jsonl"))
+        return path, files
+    return path.parent, [path]
+
+
+def _read_attachment(folder: Path, rel: str) -> str:
+    target = (folder / rel).resolve()
+    # The name comes from the archive, so don't follow it out of the folder.
+    if folder.resolve() not in target.parents:
+        raise ValueError(f"attachment path {rel!r} points outside the archive folder")
+    with open(target, encoding="utf-8", errors="replace") as f:
+        return f.read(1_000_000)
+
+
+def archive_messages(path: Path) -> Iterator[Tuple[float, str, Optional[str], Optional[str]]]:
+    """Yield (send time, title, message text, problem) for every message in
+    a JSON Lines archive, oldest file first, each ntfy ID once.
+
+    Each line holds {"ntfy": <message as ntfy sent it>} and, for reports
+    over 4 KB that ntfy turned into a file, "attachment_file" (relative to
+    the archive folder) or "attachment_error".
+    """
+    folder, files = _archive_files(path)
+    if not files:
+        raise FileNotFoundError(f"No .jsonl files in {path}")
+    seen = set()
+    for file in files:
+        with open(file, encoding="utf-8-sig", errors="replace") as f:
+            for number, line in enumerate(f, 1):
+                if not line.strip():
+                    continue
+                try:
+                    rec = json.loads(line)
+                    msg = rec["ntfy"]
+                    if not isinstance(msg, dict):
+                        raise TypeError
+                except (ValueError, KeyError, TypeError):
+                    yield 0, f"{file.name} line {number}", None, "not a saved ntfy message, skipped"
+                    continue
+                if msg.get("event", "message") != "message":
+                    continue
+                msg_id = msg.get("id")
+                if msg_id and msg_id in seen:
+                    continue
+                seen.add(msg_id)
+                when = msg.get("time") if isinstance(msg.get("time"), (int, float)) else 0
+                title = str(msg.get("title") or "(no title)")
+                text: Optional[str] = str(msg.get("message") or "")
+                problem = None
+                if rec.get("attachment_file"):
+                    try:
+                        text = _read_attachment(folder, str(rec["attachment_file"]))
+                    except (OSError, ValueError) as exc:
+                        problem = f"couldn't read the attachment: {exc}"
+                elif rec.get("attachment_error"):
+                    problem = f"the logger couldn't save the attachment: {rec['attachment_error']}"
+                yield when, title, text, problem
+
+
+def _print_archive(path: Path, keys: List[str]) -> None:
+    try:
+        messages = list(archive_messages(path))
+    except OSError as exc:
+        sys.exit(f"Can't read {path}: {exc}")
+    if not messages:
+        print("No reports in the archive.")
+        return
+    for when, title, text, problem in messages:
+        if text is None:
+            print(f"[{safe_text(title)}: {problem}]\n")
+            continue
+        print(_header(when, title))
+        if problem:
+            print(f"[{safe_text(problem)}]")
+        if text and (not problem or reportcrypto.find_armored(text)):
+            print(safe_text(_show(text, keys)))
+        print()
+
+
 def _clipboard() -> str:
     try:
         import tkinter
@@ -171,11 +267,21 @@ def decrypt_main(argv: List[str] = None) -> None:
     )
     ap.add_argument("file", nargs="?", help="a text file holding one or more copied reports")
     ap.add_argument("--paste", action="store_true", help="decrypt the report on the clipboard")
+    ap.add_argument(
+        "--json", metavar="PATH",
+        help="decrypt a JSON Lines archive of the topic: one .jsonl file, or a folder of messages-YYYY-MM.jsonl files",
+    )
     ap.add_argument("--key", action="append", default=[],
                     help=f"private key file; repeat for several (default {DEFAULT_KEY} or $CLIPCLAW_REPORT_KEY)")
     ap.add_argument("--topic", default=feedback.NTFY_URL, help="ntfy topic URL")
     args = ap.parse_args(argv)
+    if sum(bool(x) for x in (args.file, args.paste, args.json)) > 1:
+        ap.error("use only one of FILE, --paste and --json")
     keys = _read_keys(_key_paths(args.key))
+
+    if args.json:
+        _print_archive(Path(args.json).expanduser(), keys)
+        return
 
     if args.paste or args.file:
         text = _clipboard() if args.paste else Path(args.file).read_text(encoding="utf-8")
@@ -199,9 +305,7 @@ def decrypt_main(argv: List[str] = None) -> None:
         print("No reports in the last 12 hours.")
         return
     for m in messages:
-        when = datetime.datetime.fromtimestamp(m.get("time") or 0).strftime("%Y-%m-%d %H:%M")
-        title = safe_text(str(m.get("title") or "(no title)")).replace("\n", " ")
-        print(f"===== {when}  {title} =====")
+        print(_header(m.get("time") or 0, str(m.get("title") or "(no title)")))
         print(safe_text(_show(str(m.get("message") or ""), keys)))
         print()
 

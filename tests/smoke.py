@@ -20,7 +20,7 @@ work = Path(tempfile.mkdtemp(prefix="clipclaw-smoke-"))
 os.environ["CLIPCLAW_DATA_DIR"] = str(work / "data")
 
 from clipclaw import tools  # noqa: E402
-from clipclaw.downloader import build_ffmpeg_command, probe  # noqa: E402
+from clipclaw.downloader import X264, build_ffmpeg_command, pick_encoder, probe  # noqa: E402
 
 first = tools.update_all()
 for name, st in first.tools.items():
@@ -46,15 +46,21 @@ subprocess.run(
 info = probe(ffprobe, src)
 assert info.vertical and info.has_audio
 
-for mode in ("rotate", "pillarbox"):
-    dst = work / f"out-{mode}.mp4"
-    subprocess.run(build_ffmpeg_command(ffmpeg, src, dst, info, mode), check=True,
+# Whatever pick_encoder finds here (usually x264: CI machines have no
+# graphics card encoder) has to make a valid file too.
+encoder = pick_encoder(ffmpeg, True, print)
+runs = [("rotate", X264), ("pillarbox", X264)]
+if encoder.gpu:
+    runs.append(("rotate", encoder))
+for mode, enc in runs:
+    dst = work / f"out-{mode}-{enc.name}.mp4"
+    subprocess.run(build_ffmpeg_command(ffmpeg, src, dst, info, mode, enc), check=True,
                    stdout=subprocess.DEVNULL)
     out = json.loads(subprocess.run(
         [str(ffprobe), "-v", "error", "-select_streams", "v:0",
          "-show_entries", "stream=width,height,r_frame_rate", "-of", "json", str(dst)],
         capture_output=True, text=True, check=True).stdout)["streams"][0]
-    print(mode, out)
+    print(mode, enc.name, out)
     assert (out["width"], out["height"], out["r_frame_rate"]) == (1920, 1080, "50/1"), out
 
 ytdlp = first.tools["yt-dlp"].path

@@ -43,8 +43,45 @@ The first launch downloads about 150 MB of tools, so give it a minute. Later lau
 | Vertical videos: Pillarbox | | Keeps portrait videos upright in the middle of the frame with black bars on both sides. |
 | Highest quality available | Selected | Only applies when conversion is off. Gets the best video and audio streams, whatever the format. This is often WebM or MKV. |
 | Highest available MP4 | | Only applies when conversion is off. Gets the best MP4 stream. If a site has no MP4, it downloads the best format and remuxes it to MP4. |
+| Use the graphics card when it can | On | Only applies when converting. Converts with the graphics card's video encoder if this computer has one that works (see below), which is several times faster than the CPU. |
+| Audio only: MP3 / M4A | Off, MP3 | Saves just the sound. MP3 is the highest VBR quality. M4A keeps the site's AAC audio as it is when there is one, so nothing is re-encoded. Turns conversion off. |
+| Download whole playlists and channels | Off | Downloads every video in a playlist or channel link. With it off, a link like `watch?v=...&list=...` gets only that one video. |
+| Cookies from | Don't use cookies | Lets yt-dlp use your sign-in from a browser (see below). |
+| Only part of the video | Blank | Downloads only the part between the two times (see below). Not saved: it's blank every time the app opens. |
 
 Your settings are saved and come back next time you open the app.
+
+### Retry failed
+
+If some links in a batch fail, the status line says how many and **Retry failed (N)** lights up. Pressing it puts only the failed links back in the box and downloads them again. With playlists on, that means only the videos that failed, not the whole playlist.
+
+### Only part of the video
+
+Type a start and an end time as seconds (`90`), `m:ss` (`1:30`) or `h:mm:ss` (`1:02:03`). Leave the start blank to begin at 0:00, or the end blank to go to the end. The times apply to every link in the batch.
+
+The cut is exact to the frame, which means yt-dlp re-encodes the clip. The file name gets the times added, for example `My video [abc123] [1m00s-2m30s].mp4`, so a clip never replaces the full video or another clip. With conversion off and **Highest quality available**, clips are saved as MKV with H.264, because re-encoding to WebM (VP9) is very slow.
+
+### Playlists and channels
+
+With **Download whole playlists and channels** on, ClipClaw first asks yt-dlp for the list of videos, then downloads them one by one. The status line shows `[3/12]` and each video can fail, be cancelled or be retried on its own. This adds a few seconds per link, because every link is read twice, so leave it off when you're only downloading single videos.
+
+### Cookies
+
+Some videos only play when you're signed in: age-restricted YouTube videos, members-only videos, and paywalled News Corp videos. Sign in to the site in your browser, pick that browser under **Cookies from**, and yt-dlp reads your cookies from it.
+
+- Firefox works best on every system.
+- On Windows, Chrome, Edge and other Chromium browsers lock and encrypt their cookies in a way yt-dlp often can't read. If you see an error about the cookie database or decryption in the log, use Firefox for that site instead.
+- yt-dlp reads the cookies on your own computer and sends them only to the video site. ClipClaw never stores or sends them anywhere.
+
+### Faster conversion with the graphics card
+
+When **Use the graphics card when it can** is on, the first conversion of a session checks which hardware encoders the bundled ffmpeg has and tries a one-second test encode with each:
+
+- Windows: NVIDIA (NVENC), then Intel Quick Sync, then AMD (AMF)
+- Linux: NVIDIA (NVENC), then Intel Quick Sync
+- macOS: VideoToolbox
+
+It uses the first one that works and says which in the log. If none works, or a conversion with the graphics card fails partway (some drivers refuse certain videos), ClipClaw converts with x264 on the CPU instead and keeps using x264 until you restart the app. Graphics card encoders need slightly bigger files than x264 for the same picture quality. Turn the option off if you want the smallest files.
 
 ### Extra sites
 
@@ -91,9 +128,23 @@ To read reports:
 - `clipclaw-decrypt` fetches the topic (ntfy keeps messages for about 12 hours) and prints each report decrypted.
 - `clipclaw-decrypt --paste` decrypts a report you copied from the ntfy app or web page.
 - `clipclaw-decrypt saved.txt` decrypts every report in a text file.
+- `clipclaw-decrypt --json PATH` decrypts an archive of the topic saved as JSON Lines (see below).
 - Use `--key FILE` (repeatable) or `CLIPCLAW_REPORT_KEY` for a key in another place. If you ever make a new key, keep the old file and pass both, because each report names the key ID it needs.
 
 `clipclaw-keys show` prints the public key for your key file if you need it again.
+
+#### Decrypting an archive
+
+ntfy only keeps reports for about 12 hours. If you keep a copy of the topic with a logger that writes JSON Lines, `--json` reads it:
+
+```
+clipclaw-decrypt --json path/to/archive
+clipclaw-decrypt --json path/to/archive/messages-2026-12.jsonl
+```
+
+`PATH` can be a folder, in which case every `messages-*.jsonl` file in it is read, oldest first, or a single `.jsonl` file. Each line has to be a JSON object with the ntfy message, exactly as ntfy sent it, under `"ntfy"`. Each report is printed with its send time in your computer's time zone, and a message saved twice (same ntfy ID) is shown once.
+
+ntfy turns a message over 4 KB into an attachment. If a line has `"attachment_file"`, that file is read instead of the message text. Its path is relative to the folder holding the `.jsonl` file, and a path that leads out of that folder is refused. A line with `"attachment_error"` is shown with that error.
 
 ## Updating the app itself
 

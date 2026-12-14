@@ -10,13 +10,26 @@ import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from . import __version__, feedback, paths, selfupdate, settings as settings_mod, tools as tools_mod
-from .downloader import Cancelled, Job, Tools, find_tools
-from .settings import QUALITY_BEST, QUALITY_MP4, VERTICAL_PILLARBOX, VERTICAL_ROTATE
+from .downloader import Cancelled, Job, Tools, find_tools, parse_section
+from .settings import (
+    AUDIO_M4A,
+    AUDIO_MP3,
+    COOKIE_BROWSERS,
+    QUALITY_BEST,
+    QUALITY_MP4,
+    VERTICAL_PILLARBOX,
+    VERTICAL_ROTATE,
+)
 
 POLL_MS = 80
+NO_COOKIES = "Don't use cookies"
+
+# A link to download, and whether to split it into one link per video
+# first when "Download whole playlists" is on.
+Item = Tuple[str, bool]
 
 
 class App:
@@ -29,10 +42,12 @@ class App:
         self.worker: Optional[threading.Thread] = None
         self.busy = False
         self.pending_update: Optional[tuple] = None
+        self.failed: List[Item] = []
+        self.item_prefix = ""
 
         root.title(f"ClipClaw {__version__}")
         self._set_icon()
-        root.minsize(620, 520)
+        root.minsize(660, 640)
         self._build()
         self._apply_option_states()
         self.root.after(POLL_MS, self._poll)
@@ -93,13 +108,18 @@ class App:
         self.convert_var = tk.BooleanVar(value=self.settings.convert_1080p50)
         self.quality_var = tk.StringVar(value=self.settings.quality)
         self.vertical_var = tk.StringVar(value=self.settings.vertical)
+        self.gpu_var = tk.BooleanVar(value=self.settings.gpu_encode)
+        self.audio_var = tk.BooleanVar(value=self.settings.audio_only)
+        self.audio_format_var = tk.StringVar(value=self.settings.audio_format)
+        self.playlists_var = tk.BooleanVar(value=self.settings.playlists)
 
-        ttk.Checkbutton(
+        self.convert_cb = ttk.Checkbutton(
             opt_box,
             text="Convert to 1080p50 (MP4)",
             variable=self.convert_var,
             command=self._on_option_change,
-        ).grid(row=0, column=0, columnspan=3, sticky="w")
+        )
+        self.convert_cb.grid(row=0, column=0, columnspan=3, sticky="w")
 
         ttk.Label(opt_box, text="Vertical videos:").grid(row=1, column=0, sticky="w", padx=(22, 8))
         self.rotate_rb = ttk.Radiobutton(
@@ -112,29 +132,92 @@ class App:
             variable=self.vertical_var, command=self._on_option_change,
         )
         self.pillar_rb.grid(row=1, column=2, sticky="w", padx=(10, 0))
+        self.gpu_cb = ttk.Checkbutton(
+            opt_box,
+            text="Use the graphics card when it can (faster)",
+            variable=self.gpu_var,
+            command=self._on_option_change,
+        )
+        self.gpu_cb.grid(row=2, column=0, columnspan=3, sticky="w", padx=(22, 0))
 
-        ttk.Label(opt_box, text="Without conversion:").grid(row=2, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(opt_box, text="Without conversion:").grid(row=3, column=0, sticky="w", pady=(6, 0))
         self.best_rb = ttk.Radiobutton(
             opt_box, text="Highest quality available", value=QUALITY_BEST,
             variable=self.quality_var, command=self._on_option_change,
         )
-        self.best_rb.grid(row=2, column=1, sticky="w", pady=(6, 0))
+        self.best_rb.grid(row=3, column=1, sticky="w", pady=(6, 0))
         self.mp4_rb = ttk.Radiobutton(
             opt_box, text="Highest available MP4", value=QUALITY_MP4,
             variable=self.quality_var, command=self._on_option_change,
         )
-        self.mp4_rb.grid(row=2, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
+        self.mp4_rb.grid(row=3, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
+
+        ttk.Checkbutton(
+            opt_box, text="Audio only:", variable=self.audio_var, command=self._on_option_change,
+        ).grid(row=4, column=0, sticky="w", pady=(6, 0))
+        self.mp3_rb = ttk.Radiobutton(
+            opt_box, text="MP3", value=AUDIO_MP3,
+            variable=self.audio_format_var, command=self._on_option_change,
+        )
+        self.mp3_rb.grid(row=4, column=1, sticky="w", pady=(6, 0))
+        self.m4a_rb = ttk.Radiobutton(
+            opt_box, text="M4A (AAC)", value=AUDIO_M4A,
+            variable=self.audio_format_var, command=self._on_option_change,
+        )
+        self.m4a_rb.grid(row=4, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
+
+        ttk.Checkbutton(
+            opt_box,
+            text="Download whole playlists and channels",
+            variable=self.playlists_var,
+            command=self._on_option_change,
+        ).grid(row=5, column=0, columnspan=3, sticky="w", pady=(6, 0))
+
+        ttk.Label(opt_box, text="Cookies from:").grid(row=6, column=0, sticky="w", pady=(6, 0))
+        browsers = [b for b in COOKIE_BROWSERS if b != "safari" or paths.system() == "macos"]
+        self.cookie_names = {b.capitalize(): b for b in browsers}
+        current = self.settings.cookies_browser
+        self.cookies_var = tk.StringVar(
+            value=current.capitalize() if current in browsers else NO_COOKIES
+        )
+        cookies = ttk.Combobox(
+            opt_box, textvariable=self.cookies_var, state="readonly", width=18,
+            values=[NO_COOKIES] + list(self.cookie_names),
+        )
+        cookies.grid(row=6, column=1, sticky="w", pady=(6, 0))
+        cookies.bind("<<ComboboxSelected>>", lambda e: self._on_option_change())
+        ttk.Label(
+            opt_box,
+            text="For age-restricted or members-only videos. Sign in to the site in that browser "
+            "first. Firefox works best.",
+            foreground="#666",
+            wraplength=340,
+        ).grid(row=6, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
+
+        section = ttk.Frame(opt_box)
+        section.grid(row=7, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        ttk.Label(section, text="Only part of the video, from").pack(side="left")
+        self.start_var = tk.StringVar()
+        self.end_var = tk.StringVar()
+        ttk.Entry(section, textvariable=self.start_var, width=9).pack(side="left", padx=(6, 6))
+        ttk.Label(section, text="to").pack(side="left")
+        ttk.Entry(section, textvariable=self.end_var, width=9).pack(side="left", padx=(6, 6))
+        ttk.Label(
+            section, text="(m:ss or h:mm:ss, blank for the whole video)", foreground="#666"
+        ).pack(side="left")
 
         # Actions and progress
         act = ttk.Frame(main)
         act.grid(row=4, column=0, sticky="ew", **pad)
-        act.columnconfigure(2, weight=1)
+        act.columnconfigure(3, weight=1)
         self.download_btn = ttk.Button(act, text="Download", command=self.start_download, state="disabled")
         self.download_btn.grid(row=0, column=0)
         self.cancel_btn = ttk.Button(act, text="Cancel", command=self.cancel, state="disabled")
         self.cancel_btn.grid(row=0, column=1, padx=(6, 0))
+        self.retry_btn = ttk.Button(act, text="Retry failed", command=self.retry_failed, state="disabled")
+        self.retry_btn.grid(row=0, column=2, padx=(6, 0))
         self.progress = ttk.Progressbar(act, mode="determinate", maximum=100)
-        self.progress.grid(row=0, column=2, sticky="ew", padx=(10, 0))
+        self.progress.grid(row=0, column=3, sticky="ew", padx=(10, 0))
         self.status_var = tk.StringVar(value="Updating tools...")
         ttk.Label(main, textvariable=self.status_var).grid(row=5, column=0, sticky="w", padx=10)
 
@@ -144,7 +227,7 @@ class App:
         main.rowconfigure(6, weight=1)
         log_box.columnconfigure(0, weight=1)
         log_box.rowconfigure(0, weight=1)
-        self.log_text = tk.Text(log_box, height=8, state="disabled", wrap="word", font="TkFixedFont")
+        self.log_text = tk.Text(log_box, height=6, state="disabled", wrap="word", font="TkFixedFont")
         self.log_text.grid(row=0, column=0, sticky="nsew")
         scroll = ttk.Scrollbar(log_box, command=self.log_text.yview)
         scroll.grid(row=0, column=1, sticky="ns")
@@ -156,11 +239,17 @@ class App:
         ttk.Button(bottom, text="Bugs / feature requests", command=self.open_feedback).pack(side="right")
 
     def _apply_option_states(self) -> None:
-        converting = self.convert_var.get()
-        for rb in (self.rotate_rb, self.pillar_rb):
-            rb.state(["!disabled"] if converting else ["disabled"])
-        for rb in (self.best_rb, self.mp4_rb):
-            rb.state(["disabled"] if converting else ["!disabled"])
+        audio = self.audio_var.get()
+        converting = self.convert_var.get() and not audio
+
+        def enable(widgets, on: bool) -> None:
+            for w in widgets:
+                w.state(["!disabled"] if on else ["disabled"])
+
+        enable([self.convert_cb], not audio)
+        enable([self.rotate_rb, self.pillar_rb, self.gpu_cb], converting)
+        enable([self.best_rb, self.mp4_rb], not audio and not self.convert_var.get())
+        enable([self.mp3_rb, self.m4a_rb], audio)
 
     def _on_option_change(self) -> None:
         self._apply_option_states()
@@ -171,6 +260,11 @@ class App:
         self.settings.convert_1080p50 = self.convert_var.get()
         self.settings.quality = self.quality_var.get()
         self.settings.vertical = self.vertical_var.get()
+        self.settings.gpu_encode = self.gpu_var.get()
+        self.settings.audio_only = self.audio_var.get()
+        self.settings.audio_format = self.audio_format_var.get()
+        self.settings.playlists = self.playlists_var.get()
+        self.settings.cookies_browser = self.cookie_names.get(self.cookies_var.get(), "")
         try:
             settings_mod.save(self.settings)
         except OSError as exc:
@@ -219,6 +313,11 @@ class App:
         self.download_btn.configure(state="disabled" if busy or not ready else "normal")
         self.cancel_btn.configure(state="normal" if busy and self.job else "disabled")
         self.update_btn.configure(state="disabled" if busy else "normal")
+        can_retry = bool(self.failed) and ready and not busy
+        self.retry_btn.configure(
+            state="normal" if can_retry else "disabled",
+            text=f"Retry failed ({len(self.failed)})" if self.failed else "Retry failed",
+        )
 
     # ------------------------------------------------------------ feedback
 
@@ -459,7 +558,24 @@ class App:
         if not urls:
             messagebox.showinfo("ClipClaw", "Paste a video link first.")
             return
-        if not self.tools:
+        self._run_items([(u, True) for u in urls])
+
+    def retry_failed(self) -> None:
+        """Put only the links that failed back in the box and download them again."""
+        if not self.failed:
+            return
+        items = self.failed
+        self.url_text.delete("1.0", "end")
+        self.url_text.insert("1.0", "\n".join(url for url, _ in items))
+        self._run_items(items)
+
+    def _run_items(self, items: List[Item]) -> None:
+        if not self.tools or self.busy:
+            return
+        try:
+            section = parse_section(self.start_var.get(), self.end_var.get())
+        except ValueError as exc:
+            messagebox.showerror("ClipClaw", str(exc))
             return
         self._save_settings()
         snapshot = settings_mod.Settings(**vars(self.settings))
@@ -468,24 +584,51 @@ class App:
             snapshot,
             log=lambda m: self.events.put(("log", m)),
             progress=lambda label, pct: self.events.put(("progress", label, pct)),
+            section=section,
         )
+        self.failed = []
         self._set_busy(True)
         self.progress.configure(value=0)
         job = self.job
 
         def work() -> None:
             done: List[Path] = []
-            failed = 0
-            for i, url in enumerate(urls, 1):
-                self.events.put(("status", f"[{i}/{len(urls)}] Starting..."))
+            failed: List[Item] = []
+            todo: List[Item] = []
+            cancelled = False
+            # Split playlists into one link per video first, so "video 3
+            # of 12" is right and each video can fail and be retried on
+            # its own.
+            for i, (url, expand) in enumerate(items, 1):
+                if not (expand and snapshot.playlists):
+                    todo.append((url, False))
+                    continue
+                self.events.put(("status", f"Reading link {i} of {len(items)}..."))
                 try:
-                    done += job.run(url)
+                    todo += job.expand(url)
                 except Cancelled:
-                    self.events.put(("log", "Cancelled."))
+                    cancelled = True
                     break
                 except Exception as exc:
-                    failed += 1
+                    failed.append((url, True))
                     self.events.put(("log", f"Failed: {exc}"))
+            if not cancelled:
+                for i, (url, whole) in enumerate(todo, 1):
+                    prefix = f"[{i}/{len(todo)}] " if len(todo) > 1 else ""
+                    self.events.put(("item", prefix))
+                    self.events.put(("status", f"{prefix}Starting..."))
+                    try:
+                        done += job.run(url, whole_playlist=whole)
+                    except Cancelled:
+                        cancelled = True
+                        break
+                    except Exception as exc:
+                        # A playlist downloaded in one go goes back as
+                        # the playlist link, to be read again on retry.
+                        failed.append((url, whole))
+                        self.events.put(("log", f"Failed: {exc}"))
+            if cancelled:
+                self.events.put(("log", "Cancelled."))
             self.events.put(("download_done", done, failed))
 
         self.worker = threading.Thread(target=work, daemon=True)
@@ -509,10 +652,12 @@ class App:
                     self._log(event[1])
                 elif kind == "status":
                     self.status_var.set(event[1])
+                elif kind == "item":
+                    self.item_prefix = event[1]
                 elif kind == "progress":
                     _, label, pct = event
                     self.progress.configure(value=pct)
-                    self.status_var.set(f"{label}  {pct:.0f}%")
+                    self.status_var.set(f"{self.item_prefix}{label}  {pct:.0f}%")
                 elif kind == "tool_progress":
                     _, label, done, total = event
                     mb = done / 1_048_576
@@ -536,8 +681,10 @@ class App:
                         self._log(f"Saved {f}")
                     msg = f"Finished: {len(done)} saved"
                     if failed:
-                        msg += f", {failed} failed (see log)"
+                        msg += f", {len(failed)} failed (see log, or press Retry failed)"
                     self.status_var.set(msg)
+                    self.failed = failed
+                    self.item_prefix = ""
                     self.job = None
                     self._set_busy(False)
         except queue.Empty:
