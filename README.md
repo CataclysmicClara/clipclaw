@@ -34,6 +34,10 @@ The first launch downloads about 150 MB of tools, so give it a minute. Later lau
 2. Pick a folder to save to.
 3. Choose your options and press **Download**.
 
+The status line under the buttons shows the progress of the current step with a time left: downloading, cutting a clip and converting. With several links it starts with `[3/12]`.
+
+The log box says in plain words what yt-dlp is doing, for example "Asking YouTube which formats it offers, posing as its Samsung TV app" instead of "Downloading tv samsung player API JSON". Warnings and errors always show as yt-dlp wrote them. Tick **Show yt-dlp's own messages** under the log to see the original lines. Bug reports always include the original lines, whichever view you have on.
+
 ### Options
 
 | Option | Default | What it does |
@@ -61,6 +65,10 @@ Tick **Only part of the video**, then type a start and an end time as seconds (`
 
 The cut is exact to the frame, which means yt-dlp re-encodes the clip. The file name gets the times added, for example `My video [abc123] [1m00s-2m30s].mp4`, so a clip never replaces the full video or another clip. With conversion off and **Highest quality available**, clips are saved as MKV with H.264, because re-encoding to WebM (VP9) is very slow.
 
+When **Use the graphics card when it can** is on, the clip is cut with the same graphics card encoder as the 1080p50 conversion (see below), even with conversion off. If none works, or the graphics card fails on that clip, ClipClaw cuts it again on the CPU with x264. Audio-only clips never use the graphics card.
+
+Re-encoding a long or high-resolution clip on the CPU takes a while, sometimes longer than the clip itself on an older PC. While it runs, the status line shows "Cutting the clip" with a percentage and the time left. If yt-dlp can't tell how long the video is, it shows how much of the clip is done instead.
+
 ### Playlists and channels
 
 With **Download whole playlists and channels** on, ClipClaw first asks yt-dlp for the list of videos, then downloads them one by one. The status line shows `[3/12]` and each video can fail, be cancelled or be retried on its own. This adds a few seconds per link, because every link is read twice, so leave it off when you're only downloading single videos.
@@ -81,7 +89,7 @@ When **Use the graphics card when it can** is on, the first conversion of a sess
 - Linux: NVIDIA (NVENC), then Intel Quick Sync
 - macOS: VideoToolbox
 
-It uses the first one that works and says which in the log. If none works, or a conversion with the graphics card fails partway (some drivers refuse certain videos), ClipClaw converts with x264 on the CPU instead and keeps using x264 until you restart the app. Graphics card encoders need slightly bigger files than x264 for the same picture quality. Turn the option off if you want the smallest files.
+It uses the first one that works, for conversions and for cutting clips, and says which in the log. If none works, or a conversion or cut with the graphics card fails partway (some drivers refuse certain videos), ClipClaw converts with x264 on the CPU instead and keeps using x264 until you restart the app. Graphics card encoders need slightly bigger files than x264 for the same picture quality. Turn the option off if you want the smallest files.
 
 ### Extra sites
 
@@ -148,7 +156,7 @@ ntfy turns a message over 4 KB into an attachment. If a line has `"attachment_fi
 
 ## Updating the app itself
 
-ClipClaw checks PyPI for a newer version of itself when it opens. If there is one, you can choose **Update** or stay on your current version. On Windows, Update closes ClipClaw and runs the installer in a new window. On macOS and Linux, it upgrades with pip and restarts the app. If you're offline, it skips the check without a message.
+ClipClaw checks PyPI for a newer version of itself when it opens, and again when you press **Check for updates**, which checks the tools at the same time. The first line of the Tools box shows your version and whether a newer one is out. If there is one, you can choose **Update** or stay on your current version. On Windows, Update closes ClipClaw and runs the installer in a new window. On macOS and Linux, it upgrades with pip and restarts the app. If you're offline, it skips the check without a message.
 
 You can also update by hand. On Windows, run `install-clipclaw.bat` again. `pipx upgrade clipclaw` doesn't work for a copy the installer set up, because the installer pins the exact release file it downloaded. On macOS and Linux, if you installed with `pipx install clipclaw`, run `pipx upgrade clipclaw`.
 

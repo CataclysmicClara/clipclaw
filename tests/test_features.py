@@ -337,3 +337,187 @@ def test_decrypt_archive_single_file(tmp_path, keypair, capsys):
 def test_decrypt_options_are_exclusive(tmp_path):
     with pytest.raises(SystemExit):
         reportkeys.decrypt_main(["--json", str(tmp_path), "--paste"])
+
+
+# ------------------------------------------------------ ffmpeg progress
+
+
+def test_ffmpeg_progress_lines():
+    from clipclaw.downloader import FfmpegProgress
+
+    p = FfmpegProgress()
+    assert not p.feed("[download] Destination: x.mkv")
+    assert p.feed("frame=120") and p.feed("progress=continue") and p.feed("speed=N/A")
+    assert p.speed is None
+    assert p.feed("speed= 5.3x") and p.speed == 5.3
+    assert p.feed("out_time_us=30000000") and p.feed("speed=0.5x")
+    assert p.seconds == 30 and p.speed == 0.5
+    assert p.status("Cutting the clip", 300) == ("Cutting the clip  ETA 9:00", 10.0)
+    assert p.status("Cutting the clip", None) == ("Cutting the clip  0:30 done", None)
+    p.feed("out_time_us=4000000000")
+    assert p.status("x", 3600)[1] == 100.0
+
+
+def test_section_command_asks_for_progress_and_duration(tmp_path):
+    cmd = _cmd(tmp_path, Section(0, 300))
+    assert "-progress pipe:1" in cmd[cmd.index("--downloader-args") + 1]
+    i = cmd.index("before_dl:%(duration)s")
+    assert cmd[i - 1] == "--print-to-file" and cmd[i + 1] == str(tmp_path / "duration.txt")
+    assert "before_dl:%(duration)s" not in _cmd(tmp_path)
+
+
+@pytest.mark.parametrize("section,duration,expected", [
+    (Section(0, 300), "1000", [10.0, 50.0]),  # 30 s and 150 s of a 300 s clip
+    (Section(100, None), "400", [10.0, 50.0]),  # runs to the end: 300 s long
+    (Section(100, None), "NA", [None, None]),  # length unknown
+])
+def test_clip_download_reports_progress(tmp_path, monkeypatch, section, duration, expected):
+    out = tmp_path / "clip.mkv"
+
+    def fake_build(tools, url, settings, dest, paths_file, section=None, whole=False, encoder=None):
+        script = (
+            f"open({str(downloader.duration_file(paths_file))!r}, 'w').write({duration!r} + '\\n')\n"
+            "print('[download] Destination: clip.mkv', flush=True)\n"
+            "for t in (30, 150):\n"
+            "    print(f'out_time_us={t * 1000000}\\nspeed=2.0x\\nprogress=continue', flush=True)\n"
+            f"open({str(paths_file)!r}, 'w').write({str(out)!r})\n"
+        )
+        return [sys.executable, "-c", script]
+
+    monkeypatch.setattr(downloader, "build_ytdlp_command", fake_build)
+    monkeypatch.setattr(downloader, "pick_encoder", lambda *a, **k: X264)
+    logs, progress = [], []
+    fake = Path(sys.executable)
+    job = Job(Tools(fake, fake, fake), Settings(output_dir=str(tmp_path), convert_1080p50=False),
+              log=logs.append, progress=lambda label, pct: progress.append((label, pct)), section=section)
+    (tmp_path / "work").mkdir()
+    assert job._download("U", tmp_path, tmp_path / "work" / "files.txt") == [out]
+    assert [pct for _, pct in progress] == expected
+    assert progress[0][0].startswith("Cutting the clip")
+    if expected[0] is None:
+        assert progress[0][0] == "Cutting the clip  0:30 done"
+    assert sum("Cutting the clip" in m for m in logs) == 1
+    assert not any("out_time" in m or "speed=" in m for m in logs)
+
+
+# ------------------------------------------------------ plain-English log
+
+
+CLARA_LOG = r"""[youtube] Extracting URL: https://www.youtube.com/watch?v=5LQXbOAsNxE
+[youtube] 5LQXbOAsNxE: Downloading webpage
+[youtube] 5LQXbOAsNxE: Downloading tv samsung client config
+[youtube] 5LQXbOAsNxE: Downloading player b6fad11a-tcl
+[youtube] 5LQXbOAsNxE: Downloading tv samsung player API JSON
+[youtube] 5LQXbOAsNxE: Downloading visionos player API JSON
+[youtube] [jsc:deno] Solving JS challenges using deno
+[youtube] 5LQXbOAsNxE: Downloading m3u8 information
+[info] 5LQXbOAsNxE: Downloading 1 format(s): 400+251
+[info] 5LQXbOAsNxE: Downloading 1 time ranges: 0.0-300.0
+[download] Sleeping 4.00 seconds as required by the site...
+[download] Destination: C:\Users\me\Downloads\Big Update! [5LQXbOAsNxE] [0m00s-5m00s].mkv"""
+
+
+def test_friendly_log_for_a_youtube_clip():
+    from clipclaw.friendly import describe
+
+    got = [describe(line) for line in CLARA_LOG.splitlines()]
+    assert got == [
+        "Looking up the link on YouTube.",
+        "Reading the video's page on YouTube.",
+        "Getting YouTube's settings for its Samsung TV app.",
+        "Downloading YouTube's player code (version b6fad11a-tcl). yt-dlp needs it to unlock the video.",
+        "Asking YouTube which formats it offers, posing as its Samsung TV app.",
+        "Asking YouTube which formats it offers, posing as its Apple Vision Pro app.",
+        "Solving YouTube's download check with deno. YouTube scrambles its video links until this is done.",
+        "Getting the list of video qualities.",
+        "Picked the best video and audio streams (formats 400+251).",
+        "Downloading only 0:00 to 5:00.",
+        "Waiting 4 seconds, because the site asks downloaders to slow down.",
+        "Saving to Big Update! [5LQXbOAsNxE] [0m00s-5m00s].mkv",
+    ]
+
+
+def test_friendly_log_leaves_other_lines_alone():
+    from clipclaw.friendly import describe
+
+    for line in ("WARNING: [youtube] Extracting URL: x", "ERROR: [youtube] x: Video unavailable",
+                 "Saved /home/me/clip.mp4", "Converting to 1080p50 (1280x720 landscape)", ""):
+        assert describe(line) is None
+    assert describe("[download] 30.0-inf") is None
+    assert describe("[info] x: Downloading 1 time ranges: 30.0-inf") == "Downloading only 0:30 to the end."
+    assert describe("[generic] Extracting URL: http://x/y.mp4") == "Looking up the link on the web page."
+    assert describe("[youtube] x: Downloading weird new player API JSON").endswith("weird new app.")
+    assert describe("Extracted 12 cookies from firefox") == "Read 12 cookies from Firefox."
+    assert describe('[Merger] Merging formats into "/tmp/a b [x].mkv"') == "Joining the video and audio into a b [x].mkv"
+
+
+# ------------------------------------------------------ ClipClaw updates
+
+
+def test_self_update_status(monkeypatch):
+    from clipclaw import selfupdate
+
+    monkeypatch.delenv("CLIPCLAW_NO_SELF_UPDATE", raising=False)
+    monkeypatch.setattr(selfupdate, "fetch_latest", lambda: ("999.0", "https://x/c.whl"))
+    assert selfupdate.status() == ("newer", "999.0", "https://x/c.whl")
+    monkeypatch.setattr(selfupdate, "fetch_latest", lambda: ("0.0.1", "https://x/c.whl"))
+    assert selfupdate.status()[0] == "current" and selfupdate.check() is None
+
+    def boom():
+        raise OSError("offline")
+
+    monkeypatch.setattr(selfupdate, "fetch_latest", boom)
+    assert selfupdate.status() == ("error", None, None)
+    monkeypatch.setenv("CLIPCLAW_NO_SELF_UPDATE", "1")
+    assert selfupdate.status() == ("off", None, None)
+
+
+def test_cut_encoder_args(tmp_path):
+    cmd = _cmd(tmp_path, Section(0, 60))
+    plain = cmd[cmd.index("--downloader-args") + 1]
+    gpu = build_ytdlp_command(_tools(), "U", Settings(output_dir=str(tmp_path)), tmp_path, tmp_path / "f",
+                              Section(0, 60), False, NVENC)
+    args = gpu[gpu.index("--downloader-args") + 1]
+    assert args.startswith(plain) and "-c:v h264_nvenc" in args and args.endswith("-pix_fmt yuv420p")
+    # Only for cuts: a normal download that happens to use ffmpeg keeps -c copy.
+    whole = build_ytdlp_command(_tools(), "U", Settings(output_dir=str(tmp_path)), tmp_path, tmp_path / "f",
+                                None, False, NVENC)
+    assert "nvenc" not in " ".join(whole)
+
+
+def test_gpu_cut_failure_retries_on_cpu(tmp_path, monkeypatch):
+    monkeypatch.setattr(downloader, "_encoder_cache", {})
+    monkeypatch.setattr(downloader, "pick_encoder", lambda f, gpu, log=None: NVENC if gpu else X264)
+    out = tmp_path / "clip.mkv"
+    used = []
+
+    def fake_build(tools, url, settings, dest, paths_file, section=None, whole=False, encoder=None):
+        used.append(encoder.name if encoder else None)
+        if encoder:
+            script = "import sys; print('ERROR: ffmpeg exited with code 187'); sys.exit(1)"
+        else:
+            script = (
+                "print('out_time_us=1000000\\nprogress=continue', flush=True)\n"
+                f"open({str(paths_file)!r}, 'w').write({str(out)!r})\n"
+            )
+        return [sys.executable, "-c", script]
+
+    monkeypatch.setattr(downloader, "build_ytdlp_command", fake_build)
+    logs = []
+    fake = Path(sys.executable)
+    job = Job(Tools(fake, fake, fake), Settings(output_dir=str(tmp_path), convert_1080p50=False),
+              log=logs.append, progress=lambda *a: None, section=Section(0, 10))
+    (tmp_path / "w").mkdir()
+    assert job._download("U", tmp_path, tmp_path / "w" / "files.txt") == [out]
+    assert used == ["h264_nvenc", None]
+    assert any("Trying again with x264 on the CPU" in m for m in logs)
+    assert any("Cutting the clip on the CPU" in m for m in logs)
+    assert downloader._encoder_cache[str(fake)] is X264
+
+    # GPU option off, or audio only: no hardware encoder is even looked for.
+    used.clear()
+    job.settings.gpu_encode = False
+    job._download("U", tmp_path, tmp_path / "w" / "files.txt")
+    job.settings.gpu_encode, job.settings.audio_only = True, True
+    job._download("U", tmp_path, tmp_path / "w" / "files.txt")
+    assert used == [None, None]

@@ -12,7 +12,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import List, Optional, Tuple
 
-from . import __version__, feedback, paths, selfupdate, settings as settings_mod, tools as tools_mod
+from . import __version__, feedback, friendly, paths, selfupdate, settings as settings_mod, tools as tools_mod
 from .downloader import Cancelled, Job, Tools, find_tools, parse_section
 from .settings import (
     AUDIO_M4A,
@@ -42,6 +42,9 @@ class App:
         self.busy = False
         self.pending_update: Optional[tuple] = None
         self.failed: List[Item] = []
+        # Every log line as it came, and its plain-English version (or None).
+        # The box shows one or the other; bug reports always get the original.
+        self.log_entries: List[Tuple[str, Optional[str]]] = []
         self.item_prefix = ""
 
         root.title(f"ClipClaw {__version__}")
@@ -75,13 +78,16 @@ class App:
         tools_box = ttk.LabelFrame(main, text="Tools", padding=8)
         tools_box.grid(row=0, column=0, sticky="ew", **pad)
         tools_box.columnconfigure(1, weight=1)
+        ttk.Label(tools_box, text="ClipClaw", width=9).grid(row=0, column=0, sticky="w")
+        self.app_label = ttk.Label(tools_box, text=f"{__version__}  (Checking...)", foreground="#666")
+        self.app_label.grid(row=0, column=1, sticky="w")
         self.tool_labels = {}
-        for i, name in enumerate(tools_mod.TOOLS):
+        for i, name in enumerate(tools_mod.TOOLS, 1):
             ttk.Label(tools_box, text=name, width=9).grid(row=i, column=0, sticky="w")
             lbl = ttk.Label(tools_box, text="Checking...", foreground="#666")
             lbl.grid(row=i, column=1, sticky="w")
             self.tool_labels[name] = lbl
-        self.update_btn = ttk.Button(tools_box, text="Check for updates", command=self.update_tools)
+        self.update_btn = ttk.Button(tools_box, text="Check for updates", command=self.check_all_updates)
         self.update_btn.grid(row=0, column=2, rowspan=2, sticky="ne")
 
         # URLs
@@ -248,6 +254,10 @@ class App:
         bottom = ttk.Frame(main)
         bottom.grid(row=7, column=0, sticky="ew", padx=10, pady=(2, 0))
         ttk.Button(bottom, text="Bugs / feature requests", command=self.open_feedback).pack(side="right")
+        self.raw_log_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            bottom, text="Show yt-dlp's own messages", variable=self.raw_log_var, command=self._redraw_log,
+        ).pack(side="left")
 
     def _apply_option_states(self) -> None:
         audio = self.audio_var.get()
@@ -287,10 +297,26 @@ class App:
     # -------------------------------------------------------------- helpers
 
     def _log(self, msg: str) -> None:
+        entry = (msg, friendly.describe(msg))
+        self.log_entries.append(entry)
         self.log_text.configure(state="normal")
-        self.log_text.insert("end", msg + "\n")
+        self.log_text.insert("end", self._shown(entry) + "\n")
         self.log_text.see("end")
         self.log_text.configure(state="disabled")
+
+    def _shown(self, entry: Tuple[str, Optional[str]]) -> str:
+        raw, plain = entry
+        return raw if self.raw_log_var.get() or not plain else plain
+
+    def _redraw_log(self) -> None:
+        self.log_text.configure(state="normal")
+        self.log_text.delete("1.0", "end")
+        self.log_text.insert("end", "".join(self._shown(e) + "\n" for e in self.log_entries))
+        self.log_text.see("end")
+        self.log_text.configure(state="disabled")
+
+    def _raw_log(self) -> str:
+        return "".join(raw + "\n" for raw, _ in self.log_entries)
 
     def _paste(self) -> None:
         try:
@@ -364,7 +390,7 @@ class App:
         name_row.grid(row=3, column=0, sticky="ew", pady=(8, 0))
 
         include_log = tk.BooleanVar(value=True)
-        has_log = bool(self.log_text.get("1.0", "end").strip())
+        has_log = bool(self._raw_log().strip())
         log_cb = ttk.Checkbutton(
             frame,
             text="Include the log of this session (video links and file names)",
@@ -418,7 +444,9 @@ class App:
                 return
             send_btn.configure(state="disabled", text="Sending...")
             chosen = kind.get()
-            log = self.log_text.get("1.0", "end") if include_log.get() else ""
+            # yt-dlp's original lines, not the plain-English ones: they're
+            # what's needed to track a problem down.
+            log = self._raw_log() if include_log.get() else ""
             name = name_var.get().strip()
             if name != self.settings.feedback_name:
                 self.settings.feedback_name = name
@@ -441,13 +469,37 @@ class App:
 
     # ----------------------------------------------------- ClipClaw update
 
-    def check_for_app_update(self) -> None:
+    def check_all_updates(self) -> None:
+        """The Check for updates button: the tools and ClipClaw itself."""
+        self.update_tools()
+        self.check_for_app_update(manual=True)
+
+    def check_for_app_update(self, manual: bool = False) -> None:
+        self.app_label.configure(text=f"{__version__}  (Checking...)", foreground="#666")
+
         def work() -> None:
-            found = selfupdate.check()
-            if found:
-                self.events.put(("app_update", found))
+            self.events.put(("app_status", selfupdate.status(), manual))
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _show_app_status(self, result: tuple, manual: bool) -> None:
+        state, version, wheel = result
+        texts = {
+            "newer": (f"{__version__}  ({version} available)", "#9a6700"),
+            "current": (f"{__version__}  (Up to date)", "#1a7f37"),
+            "error": (f"{__version__}  (Couldn't check. Are you offline?)", "#9a6700"),
+            "off": (f"{__version__}  (Update check turned off)", "#666"),
+        }
+        text, colour = texts.get(state, texts["error"])
+        self.app_label.configure(text=text, foreground=colour)
+        if state == "newer" and version and wheel:
+            # Offered once the tool check (or a download) has finished.
+            self.pending_update = (version, wheel)
+            self._offer_app_update()
+        elif manual and state == "current":
+            self._log(f"ClipClaw {__version__} is the newest version.")
+        elif manual and state == "error":
+            self._log("Couldn't check for a new ClipClaw. Check your connection and try again.")
 
     def _offer_app_update(self) -> None:
         if not self.pending_update or self.busy:
@@ -679,8 +731,12 @@ class App:
                     self.item_prefix = event[1]
                 elif kind == "progress":
                     _, label, pct = event
-                    self.progress.configure(value=pct)
-                    self.status_var.set(f"{self.item_prefix}{label}  {pct:.0f}%")
+                    if pct is None:
+                        # Length unknown: show the time done, no percentage.
+                        self.status_var.set(f"{self.item_prefix}{label}")
+                    else:
+                        self.progress.configure(value=pct)
+                        self.status_var.set(f"{self.item_prefix}{label}  {pct:.0f}%")
                 elif kind == "tool_progress":
                     _, label, done, total = event
                     mb = done / 1_048_576
@@ -690,9 +746,8 @@ class App:
                         self.status_var.set(f"Downloading {label}: {mb:.1f} MB")
                 elif kind == "tools_done":
                     self._show_tools(event[1])
-                elif kind == "app_update":
-                    self.pending_update = event[1]
-                    self._offer_app_update()
+                elif kind == "app_status":
+                    self._show_app_status(event[1], event[2])
                 elif kind == "app_updated":
                     self._after_app_update(event[1], event[2])
                 elif kind == "feedback_done":
