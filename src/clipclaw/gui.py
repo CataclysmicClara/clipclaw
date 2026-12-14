@@ -26,6 +26,7 @@ class App:
         self.events: "queue.Queue[tuple]" = queue.Queue()
         self.tools: Optional[Tools] = None
         self.job: Optional[Job] = None
+        self.worker: Optional[threading.Thread] = None
         self.busy = False
         self.pending_update: Optional[tuple] = None
 
@@ -310,13 +311,15 @@ class App:
                 self.settings.feedback_name = name
                 self._save_settings()
 
+            # Tk may only be touched from the main thread, so the worker
+            # reports back through the event queue.
             def work() -> None:
                 try:
                     feedback.send(kind=chosen, text=body, name=name, log=log)
                     err = None
                 except Exception as exc:
                     err = str(exc) or exc.__class__.__name__
-                self.root.after(0, lambda: done(err))
+                self.events.put(("feedback_done", done, err))
 
             threading.Thread(target=work, daemon=True).start()
 
@@ -485,11 +488,14 @@ class App:
                     self.events.put(("log", f"Failed: {exc}"))
             self.events.put(("download_done", done, failed))
 
-        threading.Thread(target=work, daemon=True).start()
+        self.worker = threading.Thread(target=work, daemon=True)
+        self.worker.start()
 
     def cancel(self) -> None:
         if self.job:
-            self.job.cancel()
+            # Stopping the processes can take a moment on Windows
+            # (taskkill), so keep the window responsive.
+            threading.Thread(target=self.job.cancel, daemon=True).start()
             self.status_var.set("Cancelling...")
 
     # ------------------------------------------------------------ event loop
@@ -521,6 +527,9 @@ class App:
                     self._offer_app_update()
                 elif kind == "app_updated":
                     self._after_app_update(event[1], event[2])
+                elif kind == "feedback_done":
+                    _, callback, error = event
+                    callback(error)
                 elif kind == "download_done":
                     _, done, failed = event
                     for f in done:
@@ -538,6 +547,13 @@ class App:
     def _on_close(self) -> None:
         if self.job:
             self.job.cancel()
+            # Give the worker a moment to stop and delete its temp folder,
+            # so closing mid-download doesn't leave .clipclaw-* folders in
+            # the output folder.
+            if self.worker and self.worker.is_alive():
+                self.status_var.set("Stopping...")
+                self.root.update_idletasks()
+                self.worker.join(timeout=10)
         self._save_settings()
         self.root.destroy()
 
