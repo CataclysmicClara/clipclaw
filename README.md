@@ -99,7 +99,7 @@ A note on 50 fps: sources at 25 or 50 fps convert cleanly. A 30 or 60 fps source
 
 ## Where the tools come from
 
-All tools are downloaded from their official release channels over HTTPS and checked against the published SHA-256 checksums where one exists. Every redirect has to stay on HTTPS. For yt-dlp, ClipClaw also checks the checksum file's OpenPGP signature against yt-dlp's signing key (fingerprint `AC0C BBE6 848D 6A87 3464 AF4E 57CF 6593 3B5A 7581`), which is built into ClipClaw. If yt-dlp ever changes that key, yt-dlp updates stop with a message until a new ClipClaw ships the new key. The copy you already have keeps working.
+Every tool is downloaded from its official release channel over HTTPS and checked against its published SHA-256 checksum. A download without a published checksum isn't installed. Every redirect has to stay on HTTPS. For yt-dlp, ClipClaw also checks the checksum file's OpenPGP signature against yt-dlp's signing key (fingerprint `AC0C BBE6 848D 6A87 3464 AF4E 57CF 6593 3B5A 7581`), which is built into ClipClaw. If yt-dlp ever changes that key, yt-dlp updates stop with a message until a new ClipClaw ships the new key. The copy you already have keeps working.
 
 | Tool | Windows and Linux | macOS |
 | --- | --- | --- |

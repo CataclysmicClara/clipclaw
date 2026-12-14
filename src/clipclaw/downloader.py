@@ -297,7 +297,7 @@ class VideoInfo:
 
 
 def probe(ffprobe: Path, path: Path) -> VideoInfo:
-    out = subprocess.run(
+    result = subprocess.run(
         [
             str(ffprobe),
             "-v",
@@ -309,27 +309,49 @@ def probe(ffprobe: Path, path: Path) -> VideoInfo:
             str(path),
         ],
         capture_output=True,
-        text=True,
-        check=True,
+        # ffprobe writes UTF-8. Without this, Windows decodes with the ANSI
+        # code page, and an error naming a file with emoji or Chinese
+        # characters raises UnicodeDecodeError instead of saying what's wrong.
+        encoding="utf-8",
+        errors="replace",
+        stdin=subprocess.DEVNULL,
         creationflags=_no_window(),
-    ).stdout
-    data = json.loads(out)
-    streams = data.get("streams", [])
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = " / ".join(result.stderr.strip().splitlines()[-3:])
+        raise RuntimeError(f"ffprobe couldn't read the download: {detail or f'code {result.returncode}'}")
+    try:
+        data = json.loads(result.stdout)
+        if not isinstance(data, dict):
+            raise ValueError("not a JSON object")
+    except ValueError as exc:
+        raise RuntimeError(f"ffprobe gave an unexpected answer: {exc}") from exc
+    streams = [s for s in data.get("streams") or [] if isinstance(s, dict)]
     video = next((s for s in streams if s.get("codec_type") == "video"), None)
     if not video:
         raise RuntimeError("No video stream found")
-    width, height = int(video["width"]), int(video["height"])
+    try:
+        width, height = int(video["width"]), int(video["height"])
+    except (KeyError, TypeError, ValueError):
+        raise RuntimeError("ffprobe couldn't tell the video's size") from None
     rotation = 0
-    for side in video.get("side_data_list", []) or []:
-        if "rotation" in side:
-            rotation = int(float(side["rotation"]))
-    if not rotation and video.get("tags", {}).get("rotate"):
-        rotation = int(video["tags"]["rotate"])
+    try:
+        for side in video.get("side_data_list", []) or []:
+            if "rotation" in side:
+                rotation = int(float(side["rotation"]))
+        if not rotation and (video.get("tags") or {}).get("rotate"):
+            rotation = int(float(video["tags"]["rotate"]))
+    except (TypeError, ValueError):
+        rotation = 0  # unreadable rotation: treat the video as upright
     # ffmpeg applies rotation metadata when decoding, so swap the sides here
     # to get the size the filter chain actually sees.
     if abs(rotation) % 180 == 90:
         width, height = height, width
-    duration = float(data.get("format", {}).get("duration") or 0)
+    try:
+        duration = float((data.get("format") or {}).get("duration") or 0)
+    except (TypeError, ValueError):
+        duration = 0.0  # unknown length: progress shows time done instead
     has_audio = any(s.get("codec_type") == "audio" for s in streams)
     return VideoInfo(width, height, duration, has_audio)
 
@@ -425,7 +447,7 @@ def listed_encoders(ffmpeg_encoders_output: str) -> set:
 def _encoders_output(ffmpeg: Path) -> str:
     try:
         return subprocess.run(
-            [str(ffmpeg), "-hide_banner", "-encoders"], capture_output=True, text=True,
+            [str(ffmpeg), "-hide_banner", "-encoders"], capture_output=True, encoding="utf-8", errors="replace",
             stdin=subprocess.DEVNULL, timeout=30, creationflags=_no_window(), check=False,
         ).stdout
     except (OSError, subprocess.SubprocessError):
@@ -555,7 +577,7 @@ def _kill_tree(proc: subprocess.Popen) -> None:
     if os.name == "nt":
         try:
             subprocess.run(
-                ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                [paths.windows_tool("taskkill.exe"), "/T", "/F", "/PID", str(proc.pid)],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 creationflags=_no_window(),

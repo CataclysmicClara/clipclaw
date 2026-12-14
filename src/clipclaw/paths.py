@@ -67,6 +67,18 @@ def exe_name(name: str) -> str:
     return name + ".exe" if system() == "windows" else name
 
 
+def windows_tool(name: str) -> str:
+    """Full path of a program in Windows' System32 folder, such as cmd.exe.
+
+    Windows looks for a bare program name in the current folder before
+    PATH, and ClipClaw's shortcut starts it in your profile folder. Naming
+    the full path means a stray cmd.exe or taskkill.exe saved there can
+    never run in its place.
+    """
+    root = os.environ.get("SystemRoot") or os.environ.get("windir") or r"C:\Windows"
+    return str(Path(root) / "System32" / name)
+
+
 def default_download_dir() -> Path:
     downloads = Path.home() / "Downloads"
     return downloads if downloads.is_dir() else Path.home()
