@@ -196,14 +196,22 @@ class App:
 
         section = ttk.Frame(opt_box)
         section.grid(row=7, column=0, columnspan=3, sticky="w", pady=(8, 0))
-        ttk.Label(section, text="Only part of the video, from").pack(side="left")
+        # Off every time the app opens, so a clip setting from last time
+        # never cuts a download short by surprise.
+        self.section_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            section, text="Only part of the video, from", variable=self.section_var,
+            command=self._apply_option_states,
+        ).pack(side="left")
         self.start_var = tk.StringVar()
         self.end_var = tk.StringVar()
-        ttk.Entry(section, textvariable=self.start_var, width=9).pack(side="left", padx=(6, 6))
+        self.start_entry = ttk.Entry(section, textvariable=self.start_var, width=9)
+        self.start_entry.pack(side="left", padx=(6, 6))
         ttk.Label(section, text="to").pack(side="left")
-        ttk.Entry(section, textvariable=self.end_var, width=9).pack(side="left", padx=(6, 6))
+        self.end_entry = ttk.Entry(section, textvariable=self.end_var, width=9)
+        self.end_entry.pack(side="left", padx=(6, 6))
         ttk.Label(
-            section, text="(m:ss or h:mm:ss, blank for the whole video)", foreground="#666"
+            section, text="(m:ss or h:mm:ss)", foreground="#666"
         ).pack(side="left")
 
         # Actions and progress
@@ -250,6 +258,7 @@ class App:
         enable([self.rotate_rb, self.pillar_rb, self.gpu_cb], converting)
         enable([self.best_rb, self.mp4_rb], not audio and not self.convert_var.get())
         enable([self.mp3_rb, self.m4a_rb], audio)
+        enable([self.start_entry, self.end_entry], self.section_var.get())
 
     def _on_option_change(self) -> None:
         self._apply_option_states()
@@ -572,11 +581,18 @@ class App:
     def _run_items(self, items: List[Item]) -> None:
         if not self.tools or self.busy:
             return
-        try:
-            section = parse_section(self.start_var.get(), self.end_var.get())
-        except ValueError as exc:
-            messagebox.showerror("ClipClaw", str(exc))
-            return
+        section = None
+        if self.section_var.get():
+            try:
+                section = parse_section(self.start_var.get(), self.end_var.get())
+            except ValueError as exc:
+                messagebox.showerror("ClipClaw", str(exc))
+                return
+            if section is None:
+                messagebox.showerror(
+                    "ClipClaw", "Type a start time, an end time or both, or untick Only part of the video."
+                )
+                return
         self._save_settings()
         snapshot = settings_mod.Settings(**vars(self.settings))
         self.job = Job(

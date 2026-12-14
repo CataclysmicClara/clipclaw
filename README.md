@@ -47,7 +47,7 @@ The first launch downloads about 150 MB of tools, so give it a minute. Later lau
 | Audio only: MP3 / M4A | Off, MP3 | Saves just the sound. MP3 is the highest VBR quality. M4A keeps the site's AAC audio as it is when there is one, so nothing is re-encoded. Turns conversion off. |
 | Download whole playlists and channels | Off | Downloads every video in a playlist or channel link. With it off, a link like `watch?v=...&list=...` gets only that one video. |
 | Cookies from | Don't use cookies | Lets yt-dlp use your sign-in from a browser (see below). |
-| Only part of the video | Blank | Downloads only the part between the two times (see below). Not saved: it's blank every time the app opens. |
+| Only part of the video | Off | Downloads only the part between the two times (see below). Not saved: it's off and blank every time the app opens. |
 
 Your settings are saved and come back next time you open the app.
 
@@ -57,7 +57,7 @@ If some links in a batch fail, the status line says how many and **Retry failed 
 
 ### Only part of the video
 
-Type a start and an end time as seconds (`90`), `m:ss` (`1:30`) or `h:mm:ss` (`1:02:03`). Leave the start blank to begin at 0:00, or the end blank to go to the end. The times apply to every link in the batch.
+Tick **Only part of the video**, then type a start and an end time as seconds (`90`), `m:ss` (`1:30`) or `h:mm:ss` (`1:02:03`). Leave the start blank to begin at 0:00, or the end blank to go to the end. The times apply to every link in the batch. While the box is unticked, the time fields are greyed out and ignored.
 
 The cut is exact to the frame, which means yt-dlp re-encodes the clip. The file name gets the times added, for example `My video [abc123] [1m00s-2m30s].mp4`, so a clip never replaces the full video or another clip. With conversion off and **Highest quality available**, clips are saved as MKV with H.264, because re-encoding to WebM (VP9) is very slow.
 
