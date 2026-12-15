@@ -7,6 +7,7 @@ import os
 from dataclasses import MISSING, asdict, dataclass, fields
 
 from . import paths
+from .subtitles import valid_code
 
 QUALITY_BEST = "best"
 QUALITY_MP4 = "mp4"
@@ -31,6 +32,15 @@ class Settings:
     audio_format: str = AUDIO_MP3
     playlists: bool = False
     cookies_browser: str = ""
+    # "" keeps the site's default audio, usually the original language.
+    audio_lang: str = ""
+    burn_subs: bool = False
+    subs_lang: str = "en"
+    # Use the site's auto-generated (or auto-translated) captions when there
+    # are no proper subtitles in that language.
+    subs_auto: bool = True
+    # Advanced options open or closed in the window.
+    show_advanced: bool = False
 
     def __post_init__(self) -> None:
         if not self.output_dir:
@@ -43,11 +53,20 @@ class Settings:
             self.audio_format = AUDIO_MP3
         if self.cookies_browser not in COOKIE_BROWSERS:
             self.cookies_browser = ""
+        if self.audio_lang and not valid_code(self.audio_lang):
+            self.audio_lang = ""
+        if not valid_code(self.subs_lang):
+            self.subs_lang = "en"
 
     @property
     def converting(self) -> bool:
         """True when downloads get the 1080p50 conversion."""
         return self.convert_1080p50 and not self.audio_only
+
+    @property
+    def burning(self) -> bool:
+        """True when downloads get subtitles burned into the picture."""
+        return self.burn_subs and not self.audio_only
 
 
 def _file():

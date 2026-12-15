@@ -374,7 +374,7 @@ def test_section_command_asks_for_progress_and_duration(tmp_path):
 def test_clip_download_reports_progress(tmp_path, monkeypatch, section, duration, expected):
     out = tmp_path / "clip.mkv"
 
-    def fake_build(tools, url, settings, dest, paths_file, section=None, whole=False, encoder=None):
+    def fake_build(tools, url, settings, dest, paths_file, section=None, whole=False, encoder=None, subs_dir=None):
         script = (
             f"open({str(downloader.duration_file(paths_file))!r}, 'w').write({duration!r} + '\\n')\n"
             "print('[download] Destination: clip.mkv', flush=True)\n"
@@ -491,7 +491,7 @@ def test_gpu_cut_failure_retries_on_cpu(tmp_path, monkeypatch):
     out = tmp_path / "clip.mkv"
     used = []
 
-    def fake_build(tools, url, settings, dest, paths_file, section=None, whole=False, encoder=None):
+    def fake_build(tools, url, settings, dest, paths_file, section=None, whole=False, encoder=None, subs_dir=None):
         used.append(encoder.name if encoder else None)
         if encoder:
             script = "import sys; print('ERROR: ffmpeg exited with code 187'); sys.exit(1)"

@@ -8,12 +8,22 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
+import tkinter.font as tkfont
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
-from . import __version__, feedback, friendly, paths, selfupdate, settings as settings_mod, tools as tools_mod
-from .downloader import Cancelled, Job, Tools, find_tools, parse_section
+from . import (
+    __version__,
+    feedback,
+    friendly,
+    paths,
+    selfupdate,
+    settings as settings_mod,
+    subtitles,
+    tools as tools_mod,
+)
+from .downloader import Cancelled, Job, Languages, Tools, find_languages, find_tools, parse_section
 from .settings import (
     AUDIO_M4A,
     AUDIO_MP3,
@@ -25,6 +35,13 @@ from .settings import (
 )
 
 POLL_MS = 80
+
+ORIGINAL_AUDIO = "Original language"
+# The Download button. Tk's own buttons take colours on Windows and Linux;
+# on macOS they're drawn by the system, which ignores them.
+DOWNLOAD_BG = "#1f6feb"
+DOWNLOAD_BG_ACTIVE = "#1858c4"
+DOWNLOAD_BG_OFF = "#a8b3c2"
 
 # A link to download, and whether to split it into one link per video
 # first when "Download whole playlists" is on.
@@ -46,6 +63,7 @@ class App:
         # The box shows one or the other; bug reports always get the original.
         self.log_entries: List[Tuple[str, Optional[str]]] = []
         self.item_prefix = ""
+        self.looking_up = False
 
         root.title(f"ClipClaw {__version__}")
         self._set_icon()
@@ -171,12 +189,57 @@ class App:
         )
         self.m4a_rb.grid(row=4, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
 
+        # Everything below here is tucked away until "Advanced options"
+        # is opened, so the window starts small.
+        adv_bar = ttk.Frame(opt_box)
+        adv_bar.grid(row=5, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        self.adv_btn = ttk.Button(adv_bar, command=self._toggle_advanced, width=24)
+        self.adv_btn.pack(side="left")
+        self.adv_summary = ttk.Label(adv_bar, foreground="#666")
+        self.adv_summary.pack(side="left", padx=(10, 0))
+        self.ADV_FIRST_ROW = 6
+
+        # Audio language
+        ttk.Label(opt_box, text="Audio language:").grid(row=6, column=0, sticky="w", pady=(6, 0))
+        self.audio_lang_var = tk.StringVar()
+        self.audio_lang_box = ttk.Combobox(
+            opt_box, textvariable=self.audio_lang_var, state="readonly", width=30, height=16,
+        )
+        self.audio_lang_box.grid(row=6, column=1, sticky="w", pady=(6, 0))
+        self.audio_lang_box.bind("<<ComboboxSelected>>", lambda e: self._on_option_change())
+        self.lookup_btn = ttk.Button(
+            opt_box, text="Find this video's languages", command=self.find_languages, state="disabled",
+        )
+        self.lookup_btn.grid(row=6, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
+
+        # Burned-in subtitles
+        self.burn_var = tk.BooleanVar(value=self.settings.burn_subs)
+        self.burn_cb = ttk.Checkbutton(
+            opt_box, text="Burn in subtitles:", variable=self.burn_var, command=self._on_option_change,
+        )
+        self.burn_cb.grid(row=7, column=0, sticky="w", pady=(6, 0))
+        self.subs_lang_var = tk.StringVar()
+        self.subs_lang_box = ttk.Combobox(
+            opt_box, textvariable=self.subs_lang_var, state="readonly", width=30, height=16,
+        )
+        self.subs_lang_box.grid(row=7, column=1, sticky="w", pady=(6, 0))
+        self.subs_lang_box.bind("<<ComboboxSelected>>", lambda e: self._on_option_change())
+        self.subs_auto_var = tk.BooleanVar(value=self.settings.subs_auto)
+        self.subs_auto_cb = ttk.Checkbutton(
+            opt_box, text="Use auto-generated captions if needed", variable=self.subs_auto_var,
+            command=self._on_option_change,
+        )
+        self.subs_auto_cb.grid(row=7, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
+        self.audio_choices: Dict[str, str] = {}
+        self.subs_choices: Dict[str, str] = {}
+        self._fill_languages(None)
+
         ttk.Checkbutton(
             opt_box,
             text="Download whole playlists and channels",
             variable=self.playlists_var,
             command=self._on_option_change,
-        ).grid(row=5, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ).grid(row=8, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
         # Off every time the app opens, like "Only part of the video". The
         # browser picked last time is remembered.
@@ -184,16 +247,16 @@ class App:
         ttk.Checkbutton(
             opt_box, text="Use cookies from:", variable=self.cookies_on_var,
             command=self._apply_option_states,
-        ).grid(row=6, column=0, sticky="w", pady=(6, 0))
+        ).grid(row=9, column=0, sticky="w", pady=(6, 0))
         browsers = [b for b in COOKIE_BROWSERS if b != "safari" or paths.system() == "macos"]
         self.cookie_names = {b.capitalize(): b for b in browsers}
         current = self.settings.cookies_browser
         self.cookies_var = tk.StringVar(value=(current if current in browsers else "firefox").capitalize())
         self.cookies_box = ttk.Combobox(
-            opt_box, textvariable=self.cookies_var, state="readonly", width=18,
+            opt_box, textvariable=self.cookies_var, state="readonly", width=30,
             values=list(self.cookie_names),
         )
-        self.cookies_box.grid(row=6, column=1, sticky="w", pady=(6, 0))
+        self.cookies_box.grid(row=9, column=1, sticky="w", pady=(6, 0))
         self.cookies_box.bind("<<ComboboxSelected>>", lambda e: self._on_option_change())
         ttk.Label(
             opt_box,
@@ -201,10 +264,10 @@ class App:
             "first. Firefox works best.",
             foreground="#666",
             wraplength=340,
-        ).grid(row=6, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
+        ).grid(row=9, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
 
         section = ttk.Frame(opt_box)
-        section.grid(row=7, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        section.grid(row=10, column=0, columnspan=3, sticky="w", pady=(8, 0))
         # Off every time the app opens, so a clip setting from last time
         # never cuts a download short by surprise.
         self.section_var = tk.BooleanVar(value=False)
@@ -222,15 +285,19 @@ class App:
         ttk.Label(
             section, text="(m:ss or h:mm:ss)", foreground="#666"
         ).pack(side="left")
+        self.opt_box = opt_box
+        self.advanced = [w for w in opt_box.grid_slaves() if int(w.grid_info()["row"]) >= self.ADV_FIRST_ROW]
+        self.adv_shown = True
+        self._show_advanced(self.settings.show_advanced, resize=False, force=True)
 
         # Actions and progress
         act = ttk.Frame(main)
-        act.grid(row=4, column=0, sticky="ew", **pad)
+        act.grid(row=4, column=0, sticky="ew", padx=10, pady=(8, 4))
         act.columnconfigure(3, weight=1)
-        self.download_btn = ttk.Button(act, text="Download", command=self.start_download, state="disabled")
-        self.download_btn.grid(row=0, column=0)
+        self.download_btn = self._make_download_button(act)
+        self.download_btn.grid(row=0, column=0, sticky="w")
         self.cancel_btn = ttk.Button(act, text="Cancel", command=self.cancel, state="disabled")
-        self.cancel_btn.grid(row=0, column=1, padx=(6, 0))
+        self.cancel_btn.grid(row=0, column=1, padx=(10, 0))
         self.retry_btn = ttk.Button(act, text="Retry failed", command=self.retry_failed, state="disabled")
         self.retry_btn.grid(row=0, column=2, padx=(6, 0))
         self.progress = ttk.Progressbar(act, mode="determinate", maximum=100)
@@ -259,7 +326,147 @@ class App:
             bottom, text="Show yt-dlp's own messages", variable=self.raw_log_var, command=self._redraw_log,
         ).pack(side="left")
 
+    def _toggle_advanced(self) -> None:
+        self._show_advanced(not self.adv_shown)
+        self.settings.show_advanced = self.adv_shown
+        self._save_settings()
+
+    def _show_advanced(self, show: bool, resize: bool = True, force: bool = False) -> None:
+        """Open or close Advanced options. The window grows or shrinks by
+        the section's height, even after it has been
+        resized by hand (Tk stops fitting the window to its contents then)."""
+        if show == self.adv_shown and not force:
+            return
+        if resize:
+            self.root.update_idletasks()
+        before = self.opt_box.winfo_reqheight()
+        # Measured before the change: while the window has never been
+        # resized, Tk refits it to its contents by itself.
+        width, height = self.root.winfo_width(), self.root.winfo_height()
+        for w in self.advanced:
+            if show:
+                w.grid()
+            else:
+                w.grid_remove()
+        self.adv_shown = show
+        self.adv_btn.configure(text="Hide advanced options" if show else "Show advanced options")
+        self._update_advanced_summary()
+        if not resize:
+            return
+        self.root.update_idletasks()
+        change = self.opt_box.winfo_reqheight() - before
+        if width <= 1:
+            return  # not on screen yet: Tk sizes it to fit when it is
+        new_height = height + change
+        if show:
+            # Not past the bottom of the screen; leave room for a taskbar.
+            room = self.root.winfo_screenheight() - self.root.winfo_y() - 60
+            new_height = max(height, min(new_height, room))
+        # Wider too, if the options need it.
+        width = max(width, self.root.winfo_reqwidth())
+        self.root.geometry(f"{width}x{max(new_height, 300)}")
+
+    def _update_advanced_summary(self) -> None:
+        """While Advanced options is closed, say which of them are on, so
+        nothing hidden changes a download by surprise."""
+        if self.adv_shown:
+            self.adv_summary.configure(text="")
+            return
+        on = []
+        lang = self.audio_choices.get(self.audio_lang_var.get(), "")
+        if lang:
+            on.append(f"{subtitles.LANGUAGES.get(lang.split('-')[0].lower(), lang)} audio")
+        if self.burn_var.get() and not self.audio_var.get():
+            code = self.subs_choices.get(self.subs_lang_var.get(), "")
+            on.append(f"{subtitles.LANGUAGES.get(code.split('-')[0].lower(), code)} subtitles burned in")
+        if self.playlists_var.get():
+            on.append("whole playlists")
+        if self.cookies_on_var.get():
+            on.append(f"cookies from {self.cookies_var.get()}")
+        if self.section_var.get():
+            on.append("only part of the video")
+        self.adv_summary.configure(text="On: " + ", ".join(on) if on else "")
+
+    def _make_download_button(self, parent: tk.Widget) -> tk.Widget:
+        """A big, coloured Download button, so it's the first thing you see."""
+        base = tkfont.nametofont("TkDefaultFont")
+        size = abs(int(base.cget("size"))) or 10
+        self._download_font = tkfont.Font(
+            family=base.cget("family"), size=size + 5, weight="bold"
+        )
+        if paths.system() == "macos":
+            style = ttk.Style(self.root)
+            style.configure("Download.TButton", font=self._download_font, padding=(30, 10))
+            # default="active" draws it as the blue default button.
+            return ttk.Button(
+                parent, text="Download", style="Download.TButton", command=self.start_download,
+                state="disabled", default="active", width=14,
+            )
+        return tk.Button(
+            parent,
+            text="Download",
+            command=self.start_download,
+            state="disabled",
+            font=self._download_font,
+            bg=DOWNLOAD_BG_OFF,
+            fg="white",
+            activebackground=DOWNLOAD_BG_ACTIVE,
+            activeforeground="white",
+            disabledforeground="#eef1f5",
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            padx=40,
+            pady=10,
+            cursor="hand2",
+        )
+
+    def _enable_download(self, on: bool) -> None:
+        self.download_btn.configure(state="normal" if on else "disabled")
+        if isinstance(self.download_btn, tk.Button):
+            self.download_btn.configure(bg=DOWNLOAD_BG if on else DOWNLOAD_BG_OFF)
+
+    def _fill_languages(self, found: Optional[Languages]) -> None:
+        """Fill the two language lists. Languages the looked-up video has
+        come first; the common ones follow."""
+        audio_found = found.audio if found else []
+        subs_found = found.subs if found else []
+        auto_found = [c for c in (found.auto if found else []) if c not in subs_found]
+        original = found.original if found else None
+
+        def choices(first: Optional[str], have: List[str], auto: List[str], current: str) -> Dict[str, str]:
+            out: Dict[str, str] = {}
+            if first:
+                out[first] = ""
+            for code in have:
+                extra = ", original" if code == original else ""
+                out[f"{subtitles.language_name(code)}{extra}, in this video"] = code
+            # YouTube translates its captions into 100+ languages. Only
+            # list the common ones.
+            for code in auto:
+                if code.split("-")[0].lower() in subtitles.LANGUAGES:
+                    out[f"{subtitles.language_name(code)}, auto, in this video"] = code
+            taken = set(out.values())
+            if current and current not in taken and current not in subtitles.LANGUAGES:
+                out[subtitles.language_name(current)] = current
+            for code, name in sorted(subtitles.LANGUAGES.items(), key=lambda kv: kv[1]):
+                if code not in taken:
+                    out[f"{name} ({code})"] = code
+            return out
+
+        self.audio_choices = choices(ORIGINAL_AUDIO, audio_found, [], self.settings.audio_lang)
+        self.subs_choices = choices(None, subs_found, auto_found, self.settings.subs_lang)
+        for box, var, options, current in (
+            (self.audio_lang_box, self.audio_lang_var, self.audio_choices, self.settings.audio_lang),
+            (self.subs_lang_box, self.subs_lang_var, self.subs_choices, self.settings.subs_lang),
+        ):
+            box.configure(values=list(options))
+            label = next((k for k, v in options.items() if v == current), next(iter(options)))
+            var.set(label)
+
     def _apply_option_states(self) -> None:
+        if hasattr(self, "adv_summary"):
+            self._update_advanced_summary()
         audio = self.audio_var.get()
         converting = self.convert_var.get() and not audio
 
@@ -267,13 +474,17 @@ class App:
             for w in widgets:
                 w.state(["!disabled"] if on else ["disabled"])
 
-        enable([self.convert_cb], not audio)
-        enable([self.rotate_rb, self.pillar_rb, self.gpu_cb], converting)
+        burning = self.burn_var.get() and not audio
+        enable([self.convert_cb, self.burn_cb], not audio)
+        enable([self.rotate_rb, self.pillar_rb], converting)
+        enable([self.gpu_cb], converting or burning)
+        enable([self.subs_auto_cb], burning)
         enable([self.best_rb, self.mp4_rb], not audio and not self.convert_var.get())
         enable([self.mp3_rb, self.m4a_rb], audio)
         enable([self.start_entry, self.end_entry], self.section_var.get())
         # "readonly" keeps the box a drop-down list when it's enabled.
         self.cookies_box.state(["!disabled", "readonly"] if self.cookies_on_var.get() else ["disabled"])
+        self.subs_lang_box.state(["!disabled", "readonly"] if burning else ["disabled"])
 
     def _on_option_change(self) -> None:
         self._apply_option_states()
@@ -289,6 +500,10 @@ class App:
         self.settings.audio_format = self.audio_format_var.get()
         self.settings.playlists = self.playlists_var.get()
         self.settings.cookies_browser = self.cookie_names.get(self.cookies_var.get(), "")
+        self.settings.audio_lang = self.audio_choices.get(self.audio_lang_var.get(), self.settings.audio_lang)
+        self.settings.burn_subs = self.burn_var.get()
+        self.settings.subs_lang = self.subs_choices.get(self.subs_lang_var.get(), self.settings.subs_lang)
+        self.settings.subs_auto = self.subs_auto_var.get()
         try:
             settings_mod.save(self.settings)
         except OSError as exc:
@@ -350,7 +565,9 @@ class App:
             # Wait until the tool check or a download has finished.
             self.root.after(200, self._offer_app_update)
         ready = self.tools is not None
-        self.download_btn.configure(state="disabled" if busy or not ready else "normal")
+        self._enable_download(ready and not busy)
+        if not self.looking_up:
+            self.lookup_btn.configure(state="normal" if ready else "disabled")
         self.cancel_btn.configure(state="normal" if busy and self.job else "disabled")
         self.update_btn.configure(state="disabled" if busy else "normal")
         can_retry = bool(self.failed) and ready and not busy
@@ -715,6 +932,63 @@ class App:
         self.worker = threading.Thread(target=work, daemon=True)
         self.worker.start()
 
+    def find_languages(self) -> None:
+        """Ask yt-dlp which audio and subtitle languages the first link has,
+        and put those at the top of the lists."""
+        urls = [u.strip() for u in self.url_text.get("1.0", "end").splitlines() if u.strip()]
+        if not urls:
+            messagebox.showinfo("ClipClaw", "Paste a video link first.")
+            return
+        if not self.tools or self.looking_up:
+            return
+        url = urls[0]
+        snapshot = settings_mod.Settings(**vars(self.settings))
+        if not self.cookies_on_var.get():
+            snapshot.cookies_browser = ""
+        tools = self.tools
+        self.looking_up = True
+        self.lookup_btn.configure(state="disabled", text="Looking...")
+        self._log(f"Finding the audio and subtitle languages of {url}")
+
+        def work() -> None:
+            try:
+                self.events.put(("languages", url, find_languages(tools, url, snapshot), None))
+            except Exception as exc:
+                self.events.put(("languages", url, None, str(exc) or exc.__class__.__name__))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _show_languages(self, url: str, found: Optional[Languages], error: Optional[str]) -> None:
+        self.looking_up = False
+        self.lookup_btn.configure(
+            text="Find this video's languages", state="normal" if self.tools else "disabled",
+        )
+        if error or not found:
+            self._log(f"Couldn't read the languages: {error}")
+            return
+        self._fill_languages(found)
+
+        def names(codes: List[str]) -> str:
+            return ", ".join(
+                subtitles.language_name(c) + (", original" if c == found.original else "") for c in codes
+            )
+
+        if not found.audio:
+            self._log("The site doesn't say which language the audio is.")
+        elif len(found.audio) == 1:
+            self._log(f"Only one audio track: {names(found.audio)}.")
+        else:
+            self._log(f"Audio tracks: {names(found.audio)}.")
+        auto = [c for c in found.auto if c not in found.subs]
+        if found.subs:
+            self._log(f"Subtitles: {names(found.subs)}.")
+        if auto:
+            self._log(f"Auto-generated captions in {len(auto)} languages.")
+        if not found.subs and not auto:
+            self._log("No subtitles for this video.")
+        if found.audio or found.subs or auto:
+            self._log("These are now at the top of the language lists.")
+
     def cancel(self) -> None:
         if self.job:
             # Stopping the processes can take a moment on Windows
@@ -779,6 +1053,9 @@ class App:
             self._show_app_status(event[1], event[2])
         elif kind == "app_updated":
             self._after_app_update(event[1], event[2])
+        elif kind == "languages":
+            _, url, found, error = event
+            self._show_languages(url, found, error)
         elif kind == "feedback_done":
             _, callback, error = event
             callback(error)
