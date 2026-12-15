@@ -47,13 +47,31 @@ The log box says in plain words what yt-dlp is doing, for example "Asking YouTub
 | Vertical videos: Pillarbox | | Keeps portrait videos upright in the middle of the frame with black bars on both sides. |
 | Highest quality available | Selected | Only applies when conversion is off. Gets the best video and audio streams, whatever the format. This is often WebM or MKV. |
 | Highest available MP4 | | Only applies when conversion is off. Gets the best MP4 stream. If a site has no MP4, it downloads the best format and remuxes it to MP4. |
-| Use the graphics card when it can | On | Only applies when converting. Converts with the graphics card's video encoder if this computer has one that works (see below), which is several times faster than the CPU. |
+| Use the graphics card when it can | On | Only applies when converting or burning in subtitles. Converts with the graphics card's video encoder if this computer has one that works (see below), which is several times faster than the CPU. |
 | Audio only: MP3 / M4A | Off, MP3 | Saves just the sound. MP3 is the highest VBR quality. M4A keeps the site's AAC audio as it is when there is one, so nothing is re-encoded. Turns conversion off. |
+| Audio language | Original language | Picks the audio track in that language when a video has more than one, for example a YouTube video with dubbed audio. If a video has no track in that language, you get the original audio and the log says so. Also applies to Audio only. |
+| Burn in subtitles | Off, English | Draws the subtitles in that language into the picture, so they show in every player. This re-encodes the video (see below). If a video has no subtitles in that language, it's saved without them and the log says so. Not available with Audio only. |
+| Use auto-generated captions if needed | On | Only applies when burning in subtitles. Uses the site's automatic captions (on YouTube, also automatic translations) when there are no proper subtitles in that language. |
 | Download whole playlists and channels | Off | Downloads every video in a playlist or channel link. With it off, a link like `watch?v=...&list=...` gets only that one video. |
 | Use cookies from | Off, Firefox | Lets yt-dlp use your sign-in from a browser (see below). The box is off every time the app opens. The browser you picked last time is remembered. |
 | Only part of the video | Off | Downloads only the part between the two times (see below). Not saved: it's off and blank every time the app opens. |
 
 Your settings are saved and come back next time you open the app.
+
+### Audio language and subtitles
+
+The language lists start with common languages. To see what one video actually has, paste its link and press **Find this video's languages**. The log lists its audio tracks and subtitles, and they move to the top of both lists, marked "in this video". With several links in the box, only the first is looked up. The language you pick applies to every link in the batch.
+
+A language also matches its regional versions: **Spanish (es)** finds `es-419` (Latin America) and `es-ES` audio and subtitles too.
+
+Burned-in subtitles are part of the picture, so they can't be turned off afterwards. ClipClaw re-encodes the video with them:
+
+- With **Convert to 1080p50** on, the subtitles go in during the conversion, so it costs no extra time. The file is called `My video [abc123] [1080p50] [en subs].mp4`.
+- With conversion off, the video is re-encoded once more at its own size and frame rate, and the audio is copied as it is. The file is called `My video [abc123] [en subs].mp4`, or `.mkv` for a WebM download.
+
+Both use the graphics card when **Use the graphics card when it can** is on. With **Only part of the video**, the subtitles are moved to line up with the clip.
+
+YouTube's auto-generated captions scroll, with each line shown twice. ClipClaw tidies them so each line shows once.
 
 ### Retry failed
 

@@ -1,4 +1,5 @@
-"""Run yt-dlp, then optionally convert the result to 1080p50 with ffmpeg."""
+"""Run yt-dlp, then optionally convert the result to 1080p50 and burn in
+subtitles with ffmpeg."""
 
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import paths
+from . import paths, subtitles
 from .settings import AUDIO_M4A, QUALITY_MP4, VERTICAL_ROTATE, Settings
 
 OUTPUT_TEMPLATE = "%(title).150B [%(id)s].%(ext)s"
@@ -163,8 +164,102 @@ def build_ytdlp_list_command(tools: Tools, url: str, settings: Settings) -> List
     ]
 
 
+def build_ytdlp_info_command(tools: Tools, url: str, settings: Settings) -> List[str]:
+    """Ask yt-dlp about one video without downloading it. For a playlist
+    link, only its first video."""
+    return _common_ytdlp_args(tools, settings) + [
+        "--no-playlist",
+        "--playlist-items",
+        "1",
+        "--skip-download",
+        "--dump-single-json",
+        "--",
+        url,
+    ]
+
+
+@dataclass
+class Languages:
+    """The audio and subtitle languages one video has."""
+
+    audio: List[str]
+    original: Optional[str]
+    subs: List[str]  # proper subtitles
+    auto: List[str]  # auto-generated or auto-translated captions
+
+
+def parse_languages(info: object) -> Languages:
+    if isinstance(info, dict) and info.get("_type") == "playlist":
+        entries = [e for e in info.get("entries") or [] if isinstance(e, dict)]
+        info = entries[0] if entries else {}
+    if not isinstance(info, dict):
+        info = {}
+    audio: List[str] = []
+    original = None
+    for f in info.get("formats") or []:
+        if not isinstance(f, dict):
+            continue
+        lang = f.get("language")
+        if f.get("acodec") == "none" or not isinstance(lang, str) or not subtitles.valid_code(lang):
+            continue
+        if lang not in audio:
+            audio.append(lang)
+        # YouTube marks the original track "original (default)".
+        if original is None and "original" in str(f.get("format_note") or "").lower():
+            original = lang
+    if original in audio:
+        audio.remove(original)
+        audio.insert(0, original)
+
+    def codes(subs: object) -> List[str]:
+        if not isinstance(subs, dict):
+            return []
+        return [
+            c for c in subs
+            if isinstance(c, str) and subtitles.valid_code(c) and c != "live_chat" and not c.endswith("-orig")
+        ]
+
+    return Languages(audio, original, codes(info.get("subtitles")), codes(info.get("automatic_captions")))
+
+
+def find_languages(tools: Tools, url: str, settings: Settings, timeout: float = 180) -> Languages:
+    """Ask yt-dlp which audio and subtitle languages url has. Raises
+    RuntimeError with yt-dlp's error if it can't tell."""
+    env = os.environ.copy()
+    env["PATH"] = str(tools.ffmpeg.parent) + os.pathsep + env.get("PATH", "")
+    env["PYTHONIOENCODING"] = "utf-8"
+    try:
+        result = subprocess.run(
+            build_ytdlp_info_command(tools, url, settings),
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            stdin=subprocess.DEVNULL,
+            env=env,
+            timeout=timeout,
+            creationflags=_no_window(),
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("yt-dlp took too long to answer") from None
+    except OSError as exc:
+        raise RuntimeError(f"couldn't start yt-dlp: {exc}") from None
+    if result.returncode != 0:
+        errors = [line for line in result.stderr.splitlines() if line.startswith("ERROR:")]
+        raise RuntimeError(errors[-1] if errors else f"yt-dlp exited with code {result.returncode}")
+    try:
+        return parse_languages(json.loads(result.stdout))
+    except ValueError as exc:
+        raise RuntimeError(f"yt-dlp gave an unexpected answer: {exc}") from None
+
+
 def duration_file(paths_file: Path) -> Path:
     return paths_file.with_name("duration.txt")
+
+
+def language_file(paths_file: Path) -> Path:
+    """The language of the audio yt-dlp picked, one line per video."""
+    return paths_file.with_name("language.txt")
 
 
 class FfmpegProgress:
@@ -219,6 +314,7 @@ def build_ytdlp_command(
     section: Optional[Section] = None,
     whole_playlist: bool = False,
     cut_encoder: Optional["Encoder"] = None,
+    subs_dir: Optional[Path] = None,
 ) -> List[str]:
     template = OUTPUT_TEMPLATE
     ffmpeg_args = "-hide_banner -loglevel error -nostats -progress pipe:1"
@@ -253,18 +349,23 @@ def build_ytdlp_command(
         "-o",
         template,
     ]
+    lang = settings.audio_lang
+
+    def fmt(formats: str) -> str:
+        return subtitles.audio_format(formats, lang)
+
     if settings.audio_only:
         if settings.audio_format == AUDIO_M4A:
-            cmd += ["-f", FORMAT_AUDIO_M4A, "-x", "--audio-format", "m4a"]
+            cmd += ["-f", fmt(FORMAT_AUDIO_M4A), "-x", "--audio-format", "m4a"]
         else:
-            cmd += ["-f", FORMAT_AUDIO, "-x", "--audio-format", "mp3", "--audio-quality", "0"]
+            cmd += ["-f", fmt(FORMAT_AUDIO), "-x", "--audio-format", "mp3", "--audio-quality", "0"]
         cmd += ["--embed-metadata"]
     elif settings.convert_1080p50:
-        cmd += ["-f", FORMAT_CONVERT, "-S", SORT_CONVERT, "--merge-output-format", "mkv"]
+        cmd += ["-f", fmt(FORMAT_CONVERT), "-S", SORT_CONVERT, "--merge-output-format", "mkv"]
     elif settings.quality == QUALITY_MP4:
-        cmd += ["-f", FORMAT_MP4, "--merge-output-format", "mp4", "--remux-video", "mp4"]
+        cmd += ["-f", fmt(FORMAT_MP4), "--merge-output-format", "mp4", "--remux-video", "mp4"]
     else:
-        cmd += ["-f", FORMAT_BEST]
+        cmd += ["-f", fmt(FORMAT_BEST)]
         if section:
             # An exact cut means re-encoding, and ffmpeg's default encoder
             # for WebM is VP9, which is very slow. MKV gets H.264 instead.
@@ -275,6 +376,31 @@ def build_ytdlp_command(
         cmd += ["--download-sections", section.ytdlp_arg(), "--force-keyframes-at-cuts"]
         # The video's length, for the progress of a clip that runs to the end.
         cmd += ["--print-to-file", "before_dl:%(duration)s", str(duration_file(paths_file))]
+    if lang:
+        # The audio's language, to say so when the video doesn't have the
+        # one asked for. With "video+audio" the audio is the last format.
+        cmd += [
+            "--print-to-file",
+            "before_dl:%(requested_formats.-1.language,language)s",
+            str(language_file(paths_file)),
+        ]
+    if settings.burning and subs_dir:
+        # Into their own folder, so they never land next to the video.
+        # yt-dlp prefers proper subtitles over auto-generated ones in the
+        # same language. ffmpeg burns SRT in; yt-dlp converts the rest.
+        cmd += ["--write-subs"]
+        if settings.subs_auto:
+            cmd += ["--write-auto-subs"]
+        cmd += [
+            "--sub-langs",
+            subtitles.sub_langs_arg(settings.subs_lang),
+            "--sub-format",
+            "srt/vtt/ass/best",
+            "--convert-subs",
+            "srt",
+            "-P",
+            f"subtitle:{subs_dir}",
+        ]
     cmd += ["--", url]
     return cmd
 
@@ -356,13 +482,17 @@ def probe(ffprobe: Path, path: Path) -> VideoInfo:
     return VideoInfo(width, height, duration, has_audio)
 
 
-def video_filter(info: VideoInfo, vertical_mode: str) -> str:
+def video_filter(info: VideoInfo, vertical_mode: str, subs: Optional[str] = None) -> str:
     """Build the -vf chain that turns any input into 1920x1080 at 50 fps.
 
     Vertical videos are either turned 90 degrees clockwise so they fill the
     frame ("rotate"), or kept upright with black bars at the sides
     ("pillarbox"). Anything that isn't exactly 16:9 after that gets black
     bars rather than being cropped or stretched.
+
+    subs is a subtitle file name to burn in, relative to ffmpeg's working
+    folder (see subtitle_filter). It goes after the rotation and scaling,
+    so the text is upright and the same size for every video.
     """
     steps = []
     if info.vertical and vertical_mode == VERTICAL_ROTATE:
@@ -371,10 +501,23 @@ def video_filter(info: VideoInfo, vertical_mode: str) -> str:
         f"scale={TARGET_W}:{TARGET_H}:force_original_aspect_ratio=decrease:flags=lanczos",
         f"pad={TARGET_W}:{TARGET_H}:(ow-iw)/2:(oh-ih)/2:color=black",
         "setsar=1",
+    ]
+    if subs:
+        steps.append(subtitle_filter(subs))
+    steps += [
         f"fps={TARGET_FPS}",
         "format=yuv420p",
     ]
     return ",".join(steps)
+
+
+def subtitle_filter(name: str) -> str:
+    """Burn in the subtitle file name. A bare name in ffmpeg's working
+    folder, because Windows paths ("C:\\...") need several layers of
+    escaping inside a filter. Our names are "subs-0.srt" and so on."""
+    if not re.fullmatch(r"[\w.-]+", name):
+        raise ValueError(f"unsafe subtitle file name: {name!r}")
+    return f"subtitles={name}"
 
 
 @dataclass(frozen=True)
@@ -511,7 +654,13 @@ def forget_encoder(ffmpeg: Path) -> None:
 
 
 def build_ffmpeg_command(
-    ffmpeg: Path, src: Path, dst: Path, info: VideoInfo, vertical_mode: str, encoder: Encoder = X264
+    ffmpeg: Path,
+    src: Path,
+    dst: Path,
+    info: VideoInfo,
+    vertical_mode: str,
+    encoder: Encoder = X264,
+    subs: Optional[str] = None,
 ) -> List[str]:
     cmd = [
         str(ffmpeg),
@@ -529,7 +678,7 @@ def build_ffmpeg_command(
         cmd += ["-map", "0:a:0"]
     cmd += [
         "-vf",
-        video_filter(info, vertical_mode),
+        video_filter(info, vertical_mode, subs),
         *encoder.args,
         "-g",
         "100",
@@ -549,8 +698,40 @@ def build_ffmpeg_command(
     return cmd
 
 
-def converted_name(src: Path) -> str:
-    return f"{src.stem} [1080p50].mp4"
+def build_burn_command(
+    ffmpeg: Path, src: Path, dst: Path, subs: str, encoder: Encoder = X264
+) -> List[str]:
+    """Burn subtitles into src without converting it. The video is
+    re-encoded at its own size and frame rate; the audio is copied."""
+    cmd = [
+        str(ffmpeg), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+        "-i", str(src),
+        "-map", "0:v:0", "-map", "0:a?",
+        # 8-bit 4:2:0: hardware encoders and the "high" profile can't take
+        # 10-bit (HDR) video.
+        "-vf", f"{subtitle_filter(subs)},format=yuv420p",
+        *encoder.args,
+        "-c:a", "copy",
+        "-map_metadata", "0",
+    ]
+    if dst.suffix.lower() == ".mp4":
+        cmd += ["-movflags", "+faststart"]
+    cmd += ["-progress", "pipe:1", "-nostats", str(dst)]
+    return cmd
+
+
+def _subs_tag(subs_lang: Optional[str]) -> str:
+    return f" [{subs_lang} subs]" if subs_lang else ""
+
+
+def converted_name(src: Path, subs_lang: Optional[str] = None) -> str:
+    return f"{src.stem} [1080p50]{_subs_tag(subs_lang)}.mp4"
+
+
+def burned_name(src: Path, subs_lang: str) -> str:
+    """H.264 goes in MP4 or MKV. A WebM (VP9) download becomes MKV."""
+    ext = ".mp4" if src.suffix.lower() == ".mp4" else ".mkv"
+    return f"{src.stem}{_subs_tag(subs_lang)}{ext}"
 
 
 def unique_path(path: Path) -> Path:
@@ -635,7 +816,7 @@ class Job:
         if proc:
             _kill_tree(proc)
 
-    def _popen(self, cmd: List[str]) -> subprocess.Popen:
+    def _popen(self, cmd: List[str], cwd: Optional[Path] = None) -> subprocess.Popen:
         env = os.environ.copy()
         # Make the managed binaries findable even if a flag misses one.
         env["PATH"] = str(self.tools.ffmpeg.parent) + os.pathsep + env.get("PATH", "")
@@ -654,6 +835,7 @@ class Job:
                 errors="replace",
                 bufsize=1,
                 env=env,
+                cwd=str(cwd) if cwd else None,
                 creationflags=_no_window(),
                 **extra,
             )
@@ -720,27 +902,111 @@ class Job:
         ) as tmp:
             tmpdir = Path(tmp)
             paths_file = tmpdir / "files.txt"
-            # When converting, download into the temp folder so only the
-            # finished MP4 lands in the output folder.
+            # When converting or burning in subtitles, download into the
+            # temp folder so only the finished file lands in the output
+            # folder.
             converting = self.settings.converting
-            dl_dir = tmpdir if converting else out_dir
-            files = self._download(url, dl_dir, paths_file, whole_playlist)
-            if not converting:
+            burning = self.settings.burning
+            subs_dir = tmpdir / "subs" if burning else None
+            dl_dir = tmpdir if converting or burning else out_dir
+            files = self._download(url, dl_dir, paths_file, whole_playlist, subs_dir)
+            self._check_audio_language(paths_file)
+            if not (converting or burning):
                 return files
             results = []
             for i, src in enumerate(files):
-                # Convert inside the temp folder, then move the finished
-                # file into place, so a crash never leaves a half-written
-                # MP4 that looks complete, and an earlier copy is never
+                subs = self._prepare_subs(src, subs_dir, tmpdir, i) if subs_dir else None
+                subs_lang = self.settings.subs_lang if subs else None
+                # Work inside the temp folder, then move the finished file
+                # into place, so a crash never leaves a half-written file
+                # that looks complete, and an earlier copy is never
                 # overwritten.
-                part = tmpdir / f"converting-{i}.mp4"
-                self._convert(src, part)
-                dst = unique_path(out_dir / converted_name(src))
+                if converting:
+                    part = tmpdir / f"converting-{i}.mp4"
+                    self._convert(src, part, subs)
+                    dst = unique_path(out_dir / converted_name(src, subs_lang))
+                elif subs and subs_lang:
+                    name = burned_name(src, subs_lang)
+                    part = tmpdir / f"burning-{i}{Path(name).suffix}"
+                    self._burn(src, part, subs)
+                    dst = unique_path(out_dir / name)
+                else:
+                    # No subtitles in that language: keep the download.
+                    part = src
+                    dst = unique_path(out_dir / src.name)
                 os.replace(part, dst)
                 results.append(dst)
             return results
 
-    def _download(self, url: str, dest: Path, paths_file: Path, whole_playlist: bool = False) -> List[Path]:
+    def _check_audio_language(self, paths_file: Path) -> None:
+        """Say so when a video has no audio in the language asked for."""
+        lang = self.settings.audio_lang
+        if not lang:
+            return
+        try:
+            got = language_file(paths_file).read_text(encoding="utf-8").split()
+        except OSError:
+            return
+        name = subtitles.language_name(lang)
+        for found in got:
+            if found.lower().split("-")[0] == lang.lower().split("-")[0]:
+                continue
+            if found == "NA":
+                self.log(f"The site doesn't say which language this audio is, so it may not be {name}.")
+            else:
+                self.log(
+                    f"No {name} audio for this video, so you get the "
+                    f"{subtitles.language_name(found)} audio instead."
+                )
+
+    def _prepare_subs(self, src: Path, subs_dir: Path, tmpdir: Path, index: int) -> Optional[str]:
+        """Find src's subtitles, tidy them and save them in tmpdir for
+        ffmpeg. Returns the file's name there, or None if there are none."""
+        lang = self.settings.subs_lang
+        name = subtitles.language_name(lang)
+        prefix = src.stem + "."
+        found = []
+        if subs_dir.is_dir():
+            found = sorted(
+                p for p in subs_dir.iterdir()
+                if p.name.startswith(prefix) and p.suffix.lower() in (".srt", ".vtt", ".ass", ".ssa")
+            )
+        pick = subtitles.pick_file([p.name for p in found], lang)
+        if pick is None:
+            self.log(f"No {name} subtitles for this video, so it's saved without them.")
+            return None
+        chosen = found[pick]
+        offset = self.section.start if self.section else 0.0
+        if chosen.suffix.lower() != ".srt":
+            # yt-dlp couldn't turn them into SRT. ffmpeg reads these as
+            # they are, but they can't be moved to fit a clip.
+            if offset:
+                self.log(f"Couldn't line up the {name} subtitles with the clip, so it's saved without them.")
+                return None
+            out = f"subs-{index}{chosen.suffix.lower()}"
+            os.replace(chosen, tmpdir / out)
+            return out
+        try:
+            text = chosen.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError as exc:
+            self.log(f"Couldn't read the {name} subtitles ({exc}), so the video is saved without them.")
+            return None
+        tidy, count = subtitles.prepare(text, offset)
+        if not count:
+            self.log(f"The {name} subtitles are empty for this part, so it's saved without them.")
+            return None
+        out = f"subs-{index}.srt"
+        (tmpdir / out).write_text(tidy, encoding="utf-8")
+        return out
+
+    def _download(
+        self,
+        url: str,
+        dest: Path,
+        paths_file: Path,
+        whole_playlist: bool = False,
+        subs_dir: Optional[Path] = None,
+    ) -> List[Path]:
         encoder = None
         if self.section and not self.settings.audio_only:
             encoder = pick_encoder(self.tools.ffmpeg, self.settings.gpu_encode, self.log)
@@ -748,18 +1014,25 @@ class Job:
                 raise Cancelled()
         if encoder and encoder.gpu:
             try:
-                return self._download_once(url, dest, paths_file, whole_playlist, encoder)
+                return self._download_once(url, dest, paths_file, whole_playlist, encoder, subs_dir)
             except CutFailed as exc:
                 # Same as for conversions: x264 always works, just slower.
                 self.log(f"Cutting with {encoder.label} failed ({exc}). Trying again with x264 on the CPU.")
                 forget_encoder(self.tools.ffmpeg)
-        return self._download_once(url, dest, paths_file, whole_playlist, None)
+        return self._download_once(url, dest, paths_file, whole_playlist, None, subs_dir)
 
     def _download_once(
-        self, url: str, dest: Path, paths_file: Path, whole_playlist: bool, encoder: Optional[Encoder]
+        self,
+        url: str,
+        dest: Path,
+        paths_file: Path,
+        whole_playlist: bool,
+        encoder: Optional[Encoder],
+        subs_dir: Optional[Path] = None,
     ) -> List[Path]:
         cmd = build_ytdlp_command(
-            self.tools, url, self.settings, dest, paths_file, self.section, whole_playlist, encoder
+            self.tools, url, self.settings, dest, paths_file, self.section, whole_playlist, encoder,
+            subs_dir=subs_dir,
         )
         self.log(f"Downloading {url}")
         proc = self._popen(cmd)
@@ -834,31 +1107,58 @@ class Job:
             end = duration if end is None else min(end, duration)
         return None if end is None else end - self.section.start
 
-    def _convert(self, src: Path, dst: Path) -> None:
+    def _convert(self, src: Path, dst: Path, subs: Optional[str] = None) -> None:
+        """subs: a subtitle file in dst's folder to burn in, or None."""
         info = probe(self.tools.ffprobe, src)
         kind = "vertical" if info.vertical else "landscape"
         how = ""
         if info.vertical:
             how = ", rotating" if self.settings.vertical == VERTICAL_ROTATE else ", pillarboxing"
+        if subs:
+            how += f", burning in {subtitles.language_name(self.settings.subs_lang)} subtitles"
         self.log(f"Converting to 1080p50 ({info.width}x{info.height} {kind}{how})")
+
+        def command(encoder: Encoder) -> List[str]:
+            extra = {"subs": subs} if subs else {}
+            return build_ffmpeg_command(
+                self.tools.ffmpeg, src, dst, info, self.settings.vertical, encoder, **extra
+            )
+
+        self._encode(command, dst, "Converting", "Converting to 1080p50", info.duration)
+
+    def _burn(self, src: Path, dst: Path, subs: str) -> None:
+        """Burn the subtitle file subs (in dst's folder) into src."""
+        info = probe(self.tools.ffprobe, src)
+        self.log(f"Burning in {subtitles.language_name(self.settings.subs_lang)} subtitles.")
+
+        def command(encoder: Encoder) -> List[str]:
+            return build_burn_command(self.tools.ffmpeg, src, dst, subs, encoder)
+
+        self._encode(command, dst, "Burning in subtitles", "Burning in subtitles", info.duration)
+
+    def _encode(
+        self, command: Callable[[Encoder], List[str]], dst: Path, verb: str, label: str, duration: float
+    ) -> None:
+        """Run one ffmpeg encode into dst, on the graphics card if it can,
+        falling back to x264. ffmpeg runs in dst's folder, where the
+        subtitle file is."""
         encoder = pick_encoder(self.tools.ffmpeg, self.settings.gpu_encode, self.log)
         if self._cancel.is_set():
             raise Cancelled()
-        error = self._run_ffmpeg(src, dst, info, encoder)
+        error = self._run_ffmpeg(command(encoder), dst, label, duration)
         if error and encoder.gpu:
             # Drivers can refuse a particular video even when the test
             # encode worked. x264 always works, just slower.
-            self.log(f"Converting with {encoder.label} failed ({error}). Trying again with x264.")
+            self.log(f"{verb} with {encoder.label} failed ({error}). Trying again with x264.")
             forget_encoder(self.tools.ffmpeg)
-            error = self._run_ffmpeg(src, dst, info, X264)
+            error = self._run_ffmpeg(command(X264), dst, label, duration)
         if error:
             raise RuntimeError("ffmpeg failed: " + error)
         self.progress("Done", 100.0)
 
-    def _run_ffmpeg(self, src: Path, dst: Path, info: VideoInfo, encoder: Encoder) -> Optional[str]:
-        """Convert src to dst. Returns None on success or a short error."""
-        cmd = build_ffmpeg_command(self.tools.ffmpeg, src, dst, info, self.settings.vertical, encoder)
-        proc = self._popen(cmd)
+    def _run_ffmpeg(self, cmd: List[str], dst: Path, label: str, duration: float) -> Optional[str]:
+        """Run cmd, which writes dst. Returns None on success or a short error."""
+        proc = self._popen(cmd, cwd=dst.parent)
         tail: List[str] = []
         state = FfmpegProgress()
         assert proc.stdout is not None
@@ -868,7 +1168,7 @@ class Job:
             line = line.strip()
             if state.feed(line):
                 if line.startswith("progress="):
-                    self.progress(*state.status("Converting to 1080p50", info.duration))
+                    self.progress(*state.status(label, duration))
             elif line:
                 tail = (tail + [line])[-5:]
         self._finish(proc)
@@ -890,4 +1190,4 @@ def find_tools() -> Optional[Tools]:
     return Tools(ytdlp, ffmpeg, ffprobe, find_tool("deno"))
 
 
-__all__ = ["Job", "Tools", "Cancelled", "Section", "find_tools", "parse_section"]
+__all__ = ["Job", "Tools", "Cancelled", "Languages", "Section", "find_languages", "find_tools", "parse_section"]

@@ -20,7 +20,13 @@ work = Path(tempfile.mkdtemp(prefix="clipclaw-smoke-"))
 os.environ["CLIPCLAW_DATA_DIR"] = str(work / "data")
 
 from clipclaw import tools  # noqa: E402
-from clipclaw.downloader import X264, build_ffmpeg_command, pick_encoder, probe  # noqa: E402
+from clipclaw.downloader import (  # noqa: E402
+    X264,
+    build_burn_command,
+    build_ffmpeg_command,
+    pick_encoder,
+    probe,
+)
 
 first = tools.update_all()
 for name, st in first.tools.items():
@@ -62,6 +68,28 @@ for mode, enc in runs:
         capture_output=True, text=True, check=True).stdout)["streams"][0]
     print(mode, enc.name, out)
     assert (out["width"], out["height"], out["r_frame_rate"]) == (1920, 1080, "50/1"), out
+
+# Burned-in subtitles: the downloaded ffmpeg has to find a font on every
+# system. ffmpeg runs in the folder with the subtitle file, as in the app.
+# Each is made twice, with a line on screen and with the line after the
+# end, and a frame from each is compared.
+(work / "subs-0.srt").write_text("1\n00:00:00,000 --> 00:00:02,000\nHello there\n", encoding="utf-8")
+(work / "subs-1.srt").write_text("1\n00:01:00,000 --> 00:01:02,000\nToo late\n", encoding="utf-8")
+for kind in ("burn", "convert"):
+    frames = []
+    for subs in ("subs-0.srt", "subs-1.srt"):
+        dst = work / f"{kind}-{subs}.mp4"
+        if kind == "burn":
+            cmd = build_burn_command(ffmpeg, src, dst, subs)
+        else:
+            cmd = build_ffmpeg_command(ffmpeg, src, dst, info, "rotate", X264, subs=subs)
+        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, cwd=work)
+        frame = work / f"{kind}-{subs}.png"
+        subprocess.run([str(ffmpeg), "-loglevel", "error", "-y", "-ss", "1", "-i", str(dst),
+                        "-frames:v", "1", str(frame)], check=True)
+        frames.append(frame.read_bytes())
+    assert frames[0] != frames[1], f"no subtitles drawn ({kind})"
+    print("burned in subtitles:", kind)
 
 ytdlp = first.tools["yt-dlp"].path
 print(subprocess.run([str(ytdlp), "--version"], capture_output=True, text=True).stdout.strip())
