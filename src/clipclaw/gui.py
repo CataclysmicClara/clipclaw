@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import os
 import queue
+import struct
 import subprocess
 import sys
 import threading
 import tkinter as tk
 import tkinter.font as tkfont
+import zlib
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Dict, List, Optional, Tuple
@@ -37,15 +39,55 @@ from .settings import (
 POLL_MS = 80
 
 ORIGINAL_AUDIO = "Original language"
-# The Download button. Tk's own buttons take colours on Windows and Linux;
-# on macOS they're drawn by the system, which ignores them.
+# The Download button's colours on Windows and Linux. On macOS it's the
+# system's own blue default button instead.
 DOWNLOAD_BG = "#1f6feb"
 DOWNLOAD_BG_ACTIVE = "#1858c4"
+DOWNLOAD_BG_PRESSED = "#144aa6"
 DOWNLOAD_BG_OFF = "#a8b3c2"
 
 # A link to download, and whether to split it into one link per video
 # first when "Download whole playlists" is on.
 Item = Tuple[str, bool]
+
+
+def _rounded_png(colour: str, radius: int) -> bytes:
+    """A small PNG of a filled rectangle with rounded, smoothed corners.
+
+    Tk stretches the middle of it to the button's size and keeps the
+    corners as drawn, so one picture serves any button size."""
+    r, g, b = (int(colour[i:i + 2], 16) for i in (1, 3, 5))
+    side = radius * 2 + 2
+    samples = 4
+    rows = []
+    for y in range(side):
+        row = bytearray(b"\0")  # PNG filter type: none
+        for x in range(side):
+            covered = 0
+            for sy in range(samples):
+                for sx in range(samples):
+                    px = x + (sx + 0.5) / samples
+                    py = y + (sy + 0.5) / samples
+                    # Distance past the nearest corner circle's centre.
+                    dx = max(radius - px, 0, px - (side - radius))
+                    dy = max(radius - py, 0, py - (side - radius))
+                    if dx * dx + dy * dy <= radius * radius:
+                        covered += 1
+            row += bytes((r, g, b, round(255 * covered / samples ** 2)))
+        rows.append(bytes(row))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data)) + kind + data
+            + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+        )
+
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 6, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(b"".join(rows)))
+        + chunk(b"IEND", b"")
+    )
 
 
 class App:
@@ -293,15 +335,28 @@ class App:
         # Actions and progress
         act = ttk.Frame(main)
         act.grid(row=4, column=0, sticky="ew", padx=10, pady=(8, 4))
-        act.columnconfigure(3, weight=1)
+        act.columnconfigure(2, weight=1)
         self.download_btn = self._make_download_button(act)
-        self.download_btn.grid(row=0, column=0, sticky="w")
-        self.cancel_btn = ttk.Button(act, text="Cancel", command=self.cancel, state="disabled")
-        self.cancel_btn.grid(row=0, column=1, padx=(10, 0))
-        self.retry_btn = ttk.Button(act, text="Retry failed", command=self.retry_failed, state="disabled")
-        self.retry_btn.grid(row=0, column=2, padx=(6, 0))
+        self.download_btn.grid(row=0, column=0, sticky="nsw")
+        # Cancel sits on top of Retry failed. Together they fill exactly the
+        # Download button's height: both rows share the space evenly, and
+        # whichever side is taller sets the height for the other.
+        stack = ttk.Frame(act)
+        stack.grid(row=0, column=1, sticky="ns", padx=(10, 0))
+        stack.rowconfigure((0, 1), weight=1, uniform="stack")
+        stack.columnconfigure(0, weight=1)
+        ttk.Style(self.root).configure("Stack.TButton", padding=(8, 0))
+        self.cancel_btn = ttk.Button(
+            stack, text="Cancel", style="Stack.TButton", command=self.cancel, state="disabled"
+        )
+        self.cancel_btn.grid(row=0, column=0, sticky="nsew", pady=(0, 1))
+        self.retry_btn = ttk.Button(
+            stack, text="Retry failed", style="Stack.TButton", command=self.retry_failed, state="disabled",
+            width=16,  # room for "Retry failed (99)", so the bar beside it never jumps
+        )
+        self.retry_btn.grid(row=1, column=0, sticky="nsew", pady=(1, 0))
         self.progress = ttk.Progressbar(act, mode="determinate", maximum=100)
-        self.progress.grid(row=0, column=3, sticky="ew", padx=(10, 0))
+        self.progress.grid(row=0, column=2, sticky="ew", padx=(10, 0))
         self.status_var = tk.StringVar(value="Updating tools...")
         ttk.Label(main, textvariable=self.status_var).grid(row=5, column=0, sticky="w", padx=10)
 
@@ -387,44 +442,68 @@ class App:
             on.append("only part of the video")
         self.adv_summary.configure(text="On: " + ", ".join(on) if on else "")
 
-    def _make_download_button(self, parent: tk.Widget) -> tk.Widget:
+    def _make_download_button(self, parent: tk.Widget) -> ttk.Button:
         """A big, coloured Download button, so it's the first thing you see."""
         base = tkfont.nametofont("TkDefaultFont")
         size = abs(int(base.cget("size"))) or 10
         self._download_font = tkfont.Font(
             family=base.cget("family"), size=size + 5, weight="bold"
         )
+        style = ttk.Style(self.root)
         if paths.system() == "macos":
-            style = ttk.Style(self.root)
             style.configure("Download.TButton", font=self._download_font, padding=(30, 10))
             # default="active" draws it as the blue default button.
             return ttk.Button(
                 parent, text="Download", style="Download.TButton", command=self.start_download,
                 state="disabled", default="active", width=14,
             )
-        return tk.Button(
-            parent,
-            text="Download",
-            command=self.start_download,
-            state="disabled",
-            font=self._download_font,
-            bg=DOWNLOAD_BG_OFF,
-            fg="white",
-            activebackground=DOWNLOAD_BG_ACTIVE,
-            activeforeground="white",
-            disabledforeground="#eef1f5",
-            relief="flat",
-            bd=0,
-            highlightthickness=0,
-            padx=40,
-            pady=10,
-            cursor="hand2",
+        # Elsewhere the button is drawn from rounded pictures, one per state,
+        # so its corners match the other buttons instead of being square.
+        radius = max(3, round(4 * self._ui_scale()))
+        self._download_images = {
+            state: tk.PhotoImage(master=self.root, data=_rounded_png(colour, radius))
+            for state, colour in (
+                ("normal", DOWNLOAD_BG),
+                ("active", DOWNLOAD_BG_ACTIVE),
+                ("pressed", DOWNLOAD_BG_PRESSED),
+                ("disabled", DOWNLOAD_BG_OFF),
+            )
+        }
+        imgs = self._download_images
+        if "Download.border" not in style.element_names():
+            style.element_create(
+                "Download.border", "image", imgs["normal"],
+                ("disabled", imgs["disabled"]),
+                ("pressed", imgs["pressed"]),
+                ("active", imgs["active"]),
+                border=radius, sticky="nsew",
+            )
+        style.layout("Download.TButton", [
+            ("Download.border", {"sticky": "nsew", "children": [
+                ("Button.padding", {"sticky": "nsew", "children": [
+                    ("Button.label", {"sticky": "nsew"}),
+                ]}),
+            ]}),
+        ])
+        style.configure(
+            "Download.TButton", font=self._download_font, foreground="white",
+            padding=(40, 10), anchor="center",
         )
+        style.map("Download.TButton", foreground=[("disabled", "#eef1f5")])
+        return ttk.Button(
+            parent, text="Download", style="Download.TButton", command=self.start_download,
+            state="disabled", cursor="hand2", takefocus=False,
+        )
+
+    def _ui_scale(self) -> float:
+        """1.0 at 96 dpi, 1.5 at 144 dpi, and so on."""
+        try:
+            return max(1.0, float(self.root.tk.call("tk", "scaling")) * 72 / 96)
+        except (tk.TclError, ValueError):
+            return 1.0
 
     def _enable_download(self, on: bool) -> None:
         self.download_btn.configure(state="normal" if on else "disabled")
-        if isinstance(self.download_btn, tk.Button):
-            self.download_btn.configure(bg=DOWNLOAD_BG if on else DOWNLOAD_BG_OFF)
 
     def _fill_languages(self, found: Optional[Languages]) -> None:
         """Fill the two language lists. Languages the looked-up video has
