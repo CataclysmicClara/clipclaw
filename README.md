@@ -176,7 +176,7 @@ ntfy turns a message over 4 KB into an attachment. If a line has `"attachment_fi
 
 ## Updating the app itself
 
-ClipClaw checks PyPI for a newer version of itself when it opens, and again when you press **Check for updates**, which checks the tools at the same time. The first line of the Tools box shows your version and whether a newer one is out. If there is one, you can choose **Update** or stay on your current version. On Windows, Update closes ClipClaw and runs the installer in a new window. On macOS and Linux, it upgrades with pip and restarts the app. If you're offline, it skips the check without a message.
+ClipClaw checks PyPI for a newer version of itself when it opens, and again when you press **Check for updates**, which checks the tools at the same time. The first line of the Tools box shows your version and whether a newer one is out. If there is one, you can choose **Update** or stay on your current version. On Windows, Update closes ClipClaw and runs the installer in a new window. That run only reinstalls ClipClaw with pipx: it skips the Python, pipx, PATH, tools and shortcut steps, because those are already set up and ClipClaw checks the tools itself when it opens. If it can't find pipx, it runs the full install instead. On macOS and Linux, it upgrades with pip and restarts the app. If you're offline, it skips the check without a message.
 
 You can also update by hand. On Windows, run `install-clipclaw.bat` again. `pipx upgrade clipclaw` doesn't work for a copy the installer set up, because the installer pins the exact release file it downloaded. On macOS and Linux, if you installed with `pipx install clipclaw`, run `pipx upgrade clipclaw`.
 

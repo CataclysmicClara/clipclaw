@@ -11,13 +11,16 @@ rem  5. Downloads yt-dlp, ffmpeg, ffprobe and deno (about 150 MB)
 rem  6. Adds ClipClaw to the Start menu, and to the desktop if you want
 rem
 rem  No admin rights needed. Safe to run again to update ClipClaw.
-rem  ClipClaw sets CLIPCLAW_UPDATE=1 when it runs this file to update itself.
+rem  ClipClaw sets CLIPCLAW_UPDATE=1 when it runs this file to update itself,
+rem  and CLIPCLAW_PY to the Python its pipx copy was built with. That run
+rem  does step 3 only, because everything else is already set up.
 rem  Set CLIPCLAW_NONINTERACTIVE=1 to skip the prompts (used by CI), and
 rem  CLIPCLAW_DESKTOP_SHORTCUT=1 with it to still get a desktop shortcut.
 rem ============================================================
 setlocal EnableExtensions EnableDelayedExpansion
 title ClipClaw installer
 set "PY="
+set "CC_QUICK="
 rem python -c and python -m put the current folder first on sys.path, and
 rem this script works from your profile folder. Without this, a stray
 rem json.py or platform.py saved there would be imported instead of the
@@ -41,7 +44,9 @@ if "%CLIPCLAW_UPDATE%"=="1" (
     echo Updating ClipClaw. Waiting for the app to close...
     timeout /t 3 /nobreak >nul
 )
+if "%CLIPCLAW_UPDATE%"=="1" goto quick_update
 
+:full_install
 echo.
 echo === Step 1 of 6: Python ===
 call :find_python
@@ -101,6 +106,7 @@ if errorlevel 1 (
 
 echo.
 echo === Step 3 of 6: ClipClaw ===
+:install_clipclaw
 rem PyPI's package index can lag a few minutes behind a new release, so
 rem ask PyPI's JSON API for the newest wheel and install that file
 rem directly. If that lookup fails, fall back to the plain package name.
@@ -111,6 +117,7 @@ if not defined CLIPCLAW_PACKAGE set "CLIPCLAW_PACKAGE=clipclaw"
 "!PY!" -m pipx install --force "!CLIPCLAW_PACKAGE!" --pip-args=--no-cache-dir
 if errorlevel 1 goto fail
 for /f "delims=" %%v in ('call "!PY!" -m pipx runpip clipclaw show clipclaw ^| findstr /b "Version:"') do echo ClipClaw %%v
+if defined CC_QUICK goto quick_finish
 
 echo.
 echo === Step 4 of 6: PATH ===
@@ -163,6 +170,7 @@ if "%CLIPCLAW_NONINTERACTIVE%"=="1" (
 if "!WANT_DESKTOP!"=="Y" call :make_shortcut Desktop "your desktop"
 :shortcuts_done
 
+:finish
 where clipclaw >nul 2>nul
 if errorlevel 1 (
     echo.
@@ -184,6 +192,38 @@ rem straight away instead of pausing for another key press.
 if errorlevel 2 exit /b 0
 start "" clipclaw
 exit /b 0
+
+rem ------------------------------------------------------------
+rem  quick_update: what the Update button in ClipClaw runs.
+rem  Python, pipx, PATH and the shortcuts are already in place, and
+rem  ClipClaw checks yt-dlp, ffmpeg, ffprobe and deno itself every time
+rem  it opens, so only step 3 is needed. If pipx can't be found, fall
+rem  back to the full install.
+rem ------------------------------------------------------------
+:quick_update
+rem Read it with delayed expansion so a ! in the path survives.
+set "PY=!CLIPCLAW_PY!"
+call :validate_py
+if not defined PY call :find_python
+if not defined PY goto quick_fallback
+"!PY!" -m pipx --version >nul 2>nul
+if errorlevel 1 goto quick_fallback
+set "CC_QUICK=1"
+echo.
+echo === Updating ClipClaw ===
+echo Using Python at "!PY!"
+goto install_clipclaw
+
+:quick_fallback
+echo pipx wasn't found, so running the full install instead.
+goto full_install
+
+:quick_finish
+rem Put pipx's app folder on this window's PATH so "Start ClipClaw now"
+rem finds clipclaw.exe. Your user PATH already has it from the first install.
+for /f "delims=" %%d in ('call "!PY!" -m pipx environment --value PIPX_BIN_DIR') do set "PIPX_BIN=%%d"
+if defined PIPX_BIN set "PATH=!PIPX_BIN!;!PATH!"
+goto finish
 
 rem ------------------------------------------------------------
 rem  find_python: sets PY to the full path of a Python 3.10+

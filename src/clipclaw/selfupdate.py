@@ -3,6 +3,8 @@
 Windows runs the bundled install-clipclaw.bat in its own window, because
 clipclaw.exe is locked while the app is running. The app quits so the
 installer can replace it, and the installer offers to start it again.
+Started this way, the installer only reinstalls ClipClaw with pipx and
+skips the Python, pipx, PATH, tools and shortcut steps.
 
 macOS and Linux upgrade in place with pip in the environment ClipClaw runs
 from (a pipx venv, a virtualenv or a user install), then restart the app.
@@ -92,6 +94,11 @@ def launch_windows_installer() -> None:
     shutil.copyfile(src, dst)
     env = os.environ.copy()
     env["CLIPCLAW_UPDATE"] = "1"
+    py = base_python()
+    if py:
+        env["CLIPCLAW_PY"] = str(py)
+    else:
+        env.pop("CLIPCLAW_PY", None)
     subprocess.Popen(
         installer_command(dst),
         env=env,
@@ -99,6 +106,26 @@ def launch_windows_installer() -> None:
         creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
         close_fds=True,
     )
+
+
+def base_python() -> Optional[Path]:
+    """The python.exe that built ClipClaw's pipx venv, or None.
+
+    The installer runs pipx with this Python so it can skip looking for one.
+    A venv's pyvenv.cfg names the folder of the Python it was made from
+    (home = ...). We point at python.exe rather than pythonw.exe so the
+    installer window shows pipx's output.
+    """
+    try:
+        text = (Path(sys.prefix) / "pyvenv.cfg").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip().lower() == "home" and value.strip():
+            exe = Path(value.strip()) / "python.exe"
+            return exe if exe.is_file() else None
+    return None
 
 
 def installer_command(bat: Path) -> str:

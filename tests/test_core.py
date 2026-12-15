@@ -241,3 +241,40 @@ def test_installer_command_survives_odd_temp_paths(tmp_path):
     bat.write_text(f'@echo off\r\necho ok> "{marker}"\r\n')
     subprocess.run(selfupdate.installer_command(bat), check=True, timeout=60)
     assert marker.read_text().strip() == "ok"
+
+
+def test_base_python_reads_pyvenv_cfg(tmp_path, monkeypatch):
+    from clipclaw import selfupdate
+
+    venv = tmp_path / "venv"
+    home = tmp_path / "Python314"
+    venv.mkdir()
+    home.mkdir()
+    monkeypatch.setattr(sys, "prefix", str(venv))
+    # Not a venv: nothing to report.
+    assert selfupdate.base_python() is None
+    (venv / "pyvenv.cfg").write_text(f"home = {home}\ninclude-system-site-packages = false\n")
+    # The folder has no python.exe, so don't hand the installer a bad path.
+    assert selfupdate.base_python() is None
+    (home / "python.exe").write_text("")
+    assert selfupdate.base_python() == home / "python.exe"
+
+
+def test_update_button_passes_the_venv_python(tmp_path, monkeypatch):
+    from clipclaw import selfupdate
+
+    envs = []
+    monkeypatch.setattr(selfupdate, "installer_path", lambda: tmp_path / "src.bat")
+    (tmp_path / "src.bat").write_text("@echo off\r\n")
+    monkeypatch.setattr(selfupdate.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr(selfupdate, "base_python", lambda: tmp_path / "python.exe")
+    monkeypatch.setattr(selfupdate.subprocess, "Popen", lambda cmd, env, **kw: envs.append(env))
+    monkeypatch.setattr(selfupdate.paths, "windows_tool", lambda name: name)
+    selfupdate.launch_windows_installer()
+    assert envs[0]["CLIPCLAW_UPDATE"] == "1"
+    assert envs[0]["CLIPCLAW_PY"] == str(tmp_path / "python.exe")
+    monkeypatch.setattr(selfupdate, "base_python", lambda: None)
+    monkeypatch.setenv("CLIPCLAW_PY", "stale")
+    selfupdate.launch_windows_installer()
+    # A CLIPCLAW_PY left in the environment must not reach the installer.
+    assert "CLIPCLAW_PY" not in envs[1]
