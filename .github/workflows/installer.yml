@@ -45,11 +45,48 @@ jobs:
           CLIPCLAW_PACKAGE: ${{ github.workspace }}
         run: call install-clipclaw.bat
       - name: Run it the way ClipClaw's update button does
-        shell: cmd
+        shell: pwsh
         env:
           CLIPCLAW_UPDATE: "1"
           CLIPCLAW_PACKAGE: ${{ github.workspace }}
-        run: call install-clipclaw.bat
+        run: |
+          # Pass the Python ClipClaw itself would pass.
+          $venvs = (python -m pipx environment --value PIPX_LOCAL_VENVS).Trim()
+          $env:CLIPCLAW_PY = (& "$venvs\clipclaw\Scripts\python.exe" -c "from clipclaw import selfupdate; print(selfupdate.base_python() or '')").Trim()
+          Write-Host "CLIPCLAW_PY=$env:CLIPCLAW_PY"
+          if (-not $env:CLIPCLAW_PY) { throw "base_python() found nothing" }
+          $out = cmd /c "install-clipclaw.bat" 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          if ($code -ne 0) { throw "update run failed ($code)" }
+          if ($out -notmatch "=== Updating ClipClaw ===") { throw "did not take the quick update path" }
+          if ($out -match "Step \d of 6") { throw "ran install steps the update doesn't need" }
+      - name: Update from an older ClipClaw that doesn't pass CLIPCLAW_PY
+        shell: pwsh
+        env:
+          CLIPCLAW_UPDATE: "1"
+          CLIPCLAW_PACKAGE: ${{ github.workspace }}
+        run: |
+          $out = cmd /c "install-clipclaw.bat" 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          if ($code -ne 0) { throw "update run failed ($code)" }
+          if ($out -notmatch "=== Updating ClipClaw ===") { throw "did not take the quick update path" }
+      - name: Update with a Python that has no pipx falls back to the full install
+        shell: pwsh
+        env:
+          CLIPCLAW_UPDATE: "1"
+          CLIPCLAW_PACKAGE: ${{ github.workspace }}
+        run: |
+          $bare = Join-Path $env:RUNNER_TEMP "nopipx"
+          python -m venv $bare
+          $env:CLIPCLAW_PY = "$bare\Scripts\python.exe"
+          $out = cmd /c "install-clipclaw.bat" 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          if ($code -ne 0) { throw "fallback run failed ($code)" }
+          if ($out -notmatch "running the full install") { throw "did not fall back" }
+          if ($out -notmatch "Step 5 of 6") { throw "full install did not run" }
       - name: Check the installer is bundled in the package
         shell: pwsh
         run: |

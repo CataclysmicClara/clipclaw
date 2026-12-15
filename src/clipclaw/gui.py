@@ -733,7 +733,7 @@ class App:
         ttk.Label(frame, text=f"ClipClaw {version} is available.", font="TkHeadingFont").pack(anchor="w")
         ttk.Label(frame, text=f"You have version {__version__}.").pack(anchor="w", pady=(4, 0))
         if selfupdate.update_method() == "installer":
-            note = "Updating closes ClipClaw and runs the installer in a new window."
+            note = "Updating closes ClipClaw and reinstalls it in a new window."
         else:
             note = "Updating installs the new version and restarts ClipClaw."
         ttk.Label(frame, text=note, foreground="#555").pack(anchor="w", pady=(8, 12))
