@@ -179,9 +179,11 @@ echo ============================================================
 echo.
 if "%CLIPCLAW_NONINTERACTIVE%"=="1" goto done
 choice /c YN /m "Start ClipClaw now"
-if errorlevel 2 goto done
+rem Either answer is the last thing the installer needs, so close the window
+rem straight away instead of pausing for another key press.
+if errorlevel 2 exit /b 0
 start "" clipclaw
-goto done
+exit /b 0
 
 rem ------------------------------------------------------------
 rem  find_python: sets PY to the full path of a Python 3.10+
