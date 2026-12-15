@@ -39,6 +39,8 @@ class Settings:
     # Use the site's auto-generated (or auto-translated) captions when there
     # are no proper subtitles in that language.
     subs_auto: bool = True
+    # Advanced options open or closed in the window.
+    show_advanced: bool = False
 
     def __post_init__(self) -> None:
         if not self.output_dir:

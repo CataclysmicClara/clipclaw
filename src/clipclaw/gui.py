@@ -189,37 +189,47 @@ class App:
         )
         self.m4a_rb.grid(row=4, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
 
+        # Everything below here is tucked away until "Advanced options"
+        # is opened, so the window starts small.
+        adv_bar = ttk.Frame(opt_box)
+        adv_bar.grid(row=5, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        self.adv_btn = ttk.Button(adv_bar, command=self._toggle_advanced, width=24)
+        self.adv_btn.pack(side="left")
+        self.adv_summary = ttk.Label(adv_bar, foreground="#666")
+        self.adv_summary.pack(side="left", padx=(10, 0))
+        self.ADV_FIRST_ROW = 6
+
         # Audio language
-        ttk.Label(opt_box, text="Audio language:").grid(row=5, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(opt_box, text="Audio language:").grid(row=6, column=0, sticky="w", pady=(6, 0))
         self.audio_lang_var = tk.StringVar()
         self.audio_lang_box = ttk.Combobox(
             opt_box, textvariable=self.audio_lang_var, state="readonly", width=30, height=16,
         )
-        self.audio_lang_box.grid(row=5, column=1, sticky="w", pady=(6, 0))
+        self.audio_lang_box.grid(row=6, column=1, sticky="w", pady=(6, 0))
         self.audio_lang_box.bind("<<ComboboxSelected>>", lambda e: self._on_option_change())
         self.lookup_btn = ttk.Button(
             opt_box, text="Find this video's languages", command=self.find_languages, state="disabled",
         )
-        self.lookup_btn.grid(row=5, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
+        self.lookup_btn.grid(row=6, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
 
         # Burned-in subtitles
         self.burn_var = tk.BooleanVar(value=self.settings.burn_subs)
         self.burn_cb = ttk.Checkbutton(
             opt_box, text="Burn in subtitles:", variable=self.burn_var, command=self._on_option_change,
         )
-        self.burn_cb.grid(row=6, column=0, sticky="w", pady=(6, 0))
+        self.burn_cb.grid(row=7, column=0, sticky="w", pady=(6, 0))
         self.subs_lang_var = tk.StringVar()
         self.subs_lang_box = ttk.Combobox(
             opt_box, textvariable=self.subs_lang_var, state="readonly", width=30, height=16,
         )
-        self.subs_lang_box.grid(row=6, column=1, sticky="w", pady=(6, 0))
+        self.subs_lang_box.grid(row=7, column=1, sticky="w", pady=(6, 0))
         self.subs_lang_box.bind("<<ComboboxSelected>>", lambda e: self._on_option_change())
         self.subs_auto_var = tk.BooleanVar(value=self.settings.subs_auto)
         self.subs_auto_cb = ttk.Checkbutton(
             opt_box, text="Use auto-generated captions if needed", variable=self.subs_auto_var,
             command=self._on_option_change,
         )
-        self.subs_auto_cb.grid(row=6, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
+        self.subs_auto_cb.grid(row=7, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
         self.audio_choices: Dict[str, str] = {}
         self.subs_choices: Dict[str, str] = {}
         self._fill_languages(None)
@@ -229,7 +239,7 @@ class App:
             text="Download whole playlists and channels",
             variable=self.playlists_var,
             command=self._on_option_change,
-        ).grid(row=7, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ).grid(row=8, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
         # Off every time the app opens, like "Only part of the video". The
         # browser picked last time is remembered.
@@ -237,7 +247,7 @@ class App:
         ttk.Checkbutton(
             opt_box, text="Use cookies from:", variable=self.cookies_on_var,
             command=self._apply_option_states,
-        ).grid(row=8, column=0, sticky="w", pady=(6, 0))
+        ).grid(row=9, column=0, sticky="w", pady=(6, 0))
         browsers = [b for b in COOKIE_BROWSERS if b != "safari" or paths.system() == "macos"]
         self.cookie_names = {b.capitalize(): b for b in browsers}
         current = self.settings.cookies_browser
@@ -246,7 +256,7 @@ class App:
             opt_box, textvariable=self.cookies_var, state="readonly", width=30,
             values=list(self.cookie_names),
         )
-        self.cookies_box.grid(row=8, column=1, sticky="w", pady=(6, 0))
+        self.cookies_box.grid(row=9, column=1, sticky="w", pady=(6, 0))
         self.cookies_box.bind("<<ComboboxSelected>>", lambda e: self._on_option_change())
         ttk.Label(
             opt_box,
@@ -254,10 +264,10 @@ class App:
             "first. Firefox works best.",
             foreground="#666",
             wraplength=340,
-        ).grid(row=8, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
+        ).grid(row=9, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
 
         section = ttk.Frame(opt_box)
-        section.grid(row=9, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        section.grid(row=10, column=0, columnspan=3, sticky="w", pady=(8, 0))
         # Off every time the app opens, so a clip setting from last time
         # never cuts a download short by surprise.
         self.section_var = tk.BooleanVar(value=False)
@@ -275,6 +285,10 @@ class App:
         ttk.Label(
             section, text="(m:ss or h:mm:ss)", foreground="#666"
         ).pack(side="left")
+        self.opt_box = opt_box
+        self.advanced = [w for w in opt_box.grid_slaves() if int(w.grid_info()["row"]) >= self.ADV_FIRST_ROW]
+        self.adv_shown = True
+        self._show_advanced(self.settings.show_advanced, resize=False, force=True)
 
         # Actions and progress
         act = ttk.Frame(main)
@@ -311,6 +325,67 @@ class App:
         ttk.Checkbutton(
             bottom, text="Show yt-dlp's own messages", variable=self.raw_log_var, command=self._redraw_log,
         ).pack(side="left")
+
+    def _toggle_advanced(self) -> None:
+        self._show_advanced(not self.adv_shown)
+        self.settings.show_advanced = self.adv_shown
+        self._save_settings()
+
+    def _show_advanced(self, show: bool, resize: bool = True, force: bool = False) -> None:
+        """Open or close Advanced options. The window grows or shrinks by
+        the section's height, even after it has been
+        resized by hand (Tk stops fitting the window to its contents then)."""
+        if show == self.adv_shown and not force:
+            return
+        if resize:
+            self.root.update_idletasks()
+        before = self.opt_box.winfo_reqheight()
+        # Measured before the change: while the window has never been
+        # resized, Tk refits it to its contents by itself.
+        width, height = self.root.winfo_width(), self.root.winfo_height()
+        for w in self.advanced:
+            if show:
+                w.grid()
+            else:
+                w.grid_remove()
+        self.adv_shown = show
+        self.adv_btn.configure(text="Hide advanced options" if show else "Show advanced options")
+        self._update_advanced_summary()
+        if not resize:
+            return
+        self.root.update_idletasks()
+        change = self.opt_box.winfo_reqheight() - before
+        if width <= 1:
+            return  # not on screen yet: Tk sizes it to fit when it is
+        new_height = height + change
+        if show:
+            # Not past the bottom of the screen; leave room for a taskbar.
+            room = self.root.winfo_screenheight() - self.root.winfo_y() - 60
+            new_height = max(height, min(new_height, room))
+        # Wider too, if the options need it.
+        width = max(width, self.root.winfo_reqwidth())
+        self.root.geometry(f"{width}x{max(new_height, 300)}")
+
+    def _update_advanced_summary(self) -> None:
+        """While Advanced options is closed, say which of them are on, so
+        nothing hidden changes a download by surprise."""
+        if self.adv_shown:
+            self.adv_summary.configure(text="")
+            return
+        on = []
+        lang = self.audio_choices.get(self.audio_lang_var.get(), "")
+        if lang:
+            on.append(f"{subtitles.LANGUAGES.get(lang.split('-')[0].lower(), lang)} audio")
+        if self.burn_var.get() and not self.audio_var.get():
+            code = self.subs_choices.get(self.subs_lang_var.get(), "")
+            on.append(f"{subtitles.LANGUAGES.get(code.split('-')[0].lower(), code)} subtitles burned in")
+        if self.playlists_var.get():
+            on.append("whole playlists")
+        if self.cookies_on_var.get():
+            on.append(f"cookies from {self.cookies_var.get()}")
+        if self.section_var.get():
+            on.append("only part of the video")
+        self.adv_summary.configure(text="On: " + ", ".join(on) if on else "")
 
     def _make_download_button(self, parent: tk.Widget) -> tk.Widget:
         """A big, coloured Download button, so it's the first thing you see."""
@@ -390,6 +465,8 @@ class App:
             var.set(label)
 
     def _apply_option_states(self) -> None:
+        if hasattr(self, "adv_summary"):
+            self._update_advanced_summary()
         audio = self.audio_var.get()
         converting = self.convert_var.get() and not audio
 

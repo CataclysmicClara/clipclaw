@@ -56,6 +56,8 @@ The log box says in plain words what yt-dlp is doing, for example "Asking YouTub
 | Use cookies from | Off, Firefox | Lets yt-dlp use your sign-in from a browser (see below). The box is off every time the app opens. The browser you picked last time is remembered. |
 | Only part of the video | Off | Downloads only the part between the two times (see below). Not saved: it's off and blank every time the app opens. |
 
+Everything from **Audio language** down is under **Show advanced options**, which opens the section and makes the window taller. While it's closed, the text next to the button lists any of those options that are on, so a hidden setting never changes a download by surprise. ClipClaw remembers whether you left it open.
+
 Your settings are saved and come back next time you open the app.
 
 ### Audio language and subtitles
