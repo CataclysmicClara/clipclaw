@@ -54,11 +54,14 @@ def _layout(root, app, below=()):
 def _check_fold(root, app, fold, below=()):
     width, xs, ys = _layout(root, app, below)
     height = app.main.winfo_reqheight()
+    asked = root.winfo_reqwidth()
     fold(True)
     # The window itself may not be resized yet on a CI desktop, so check
-    # what it asks for.
+    # what it asks for. Compare with what it asked for before rather than
+    # its width: on a small CI screen the window can be narrower than it
+    # asks to be.
     assert app.main.winfo_reqheight() > height
-    assert root.winfo_reqwidth() <= width
+    assert root.winfo_reqwidth() <= asked
     assert _layout(root, app, below) == (width, xs, ys)
     fold(False)
     assert _layout(root, app, below) == (width, xs, ys)
@@ -99,6 +102,7 @@ def test_long_summary_wraps_instead_of_widening(window, scaling):
     root, app = window(scaling)
     app._show_advanced(False)
     width, xs, _ = _layout(root, app)
+    asked = root.winfo_reqwidth()
     app.audio_choices = {"Japanese": "ja"}
     app.audio_lang_var.set("Japanese")
     for var in (app.burn_var, app.playlists_var, app.cookies_on_var, app.section_var):
@@ -106,7 +110,7 @@ def test_long_summary_wraps_instead_of_widening(window, scaling):
     app._apply_option_states()
     assert app.adv_summary.cget("text").count(",") == 4
     assert _layout(root, app)[:2] == (width, xs)
-    assert app.adv_summary.winfo_reqwidth() <= app.opt_box.winfo_width()
+    assert root.winfo_reqwidth() <= asked
 
 
 @pytest.mark.parametrize("scaling", SCALINGS)
@@ -114,6 +118,7 @@ def test_tools_list_moves_nothing_sideways(window, scaling):
     root, app = window(scaling)
     app._show_tools_box(False)
     width, xs, _ = _layout(root, app)
+    asked = root.winfo_reqwidth()
     app._show_tools_box(True)
-    assert root.winfo_reqwidth() <= width
+    assert root.winfo_reqwidth() <= asked
     assert _layout(root, app)[:2] == (width, xs)
