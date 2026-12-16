@@ -261,11 +261,13 @@ def test_live_stream_rows_only_make_the_window_taller(tmp_path, monkeypatch):
                 return root.winfo_width(), [(w.winfo_rootx(), w.winfo_rooty()) for w in above]
 
             width, places = layout()
-            height = root.winfo_height()
+            height = app.main.winfo_reqheight()
             app.live_var.set(True)
             app._toggle_live()
             assert layout() == (width, places)
-            assert root.winfo_height() > height
+            # The window itself may not be resized yet on a CI desktop, so
+            # check what the window asks for.
+            assert app.main.winfo_reqheight() > height
             for label in (app.live_hint, app.live_note):
                 assert label.winfo_reqwidth() <= app.opt_box.winfo_width()
             app.live_var.set(False)
