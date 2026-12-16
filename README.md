@@ -99,7 +99,7 @@ Re-encoding a long or high-resolution clip on the CPU takes a while, sometimes l
 
 ### Live streams
 
-Tick **Live stream** and three choices fold out under it. ClipClaw then passes these to yt-dlp:
+Tick **Live stream** and three choices fold out under it. They line up with the option columns above, and their grey notes wrap to the width those options already take, so the window only gets taller: nothing above moves and the window doesn't get wider. ClipClaw then passes these to yt-dlp:
 
 | Choice | yt-dlp option |
 | --- | --- |

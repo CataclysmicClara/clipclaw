@@ -94,7 +94,7 @@ Tick **Audio only** to save just the sound. Conversion, subtitles and the qualit
 
 ### Live stream
 
-Tick **Live stream** to record a stream that's live now, or one that's about to start. Three more choices fold out under it. Untick it and they fold away again. The box is off every time you open the app, but the choices under it are remembered.
+Tick **Live stream** to record a stream that's live now, or one that's about to start. Three more choices fold out under it, and the window gets taller to fit them. Nothing above them moves and the window doesn't get wider. Untick it and they fold away again. The box is off every time you open the app, but the choices under it are remembered.
 
 ![Live stream ticked, with its choices folded out](screenshots/live-stream.png)
 
