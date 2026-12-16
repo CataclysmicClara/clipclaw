@@ -64,7 +64,7 @@ The log box says in plain words what yt-dlp is doing, for example "Asking YouTub
 | Use cookies from | Off, Firefox | Lets yt-dlp use your sign-in from a browser (see below). The box is off every time the app opens. The browser you picked last time is remembered. |
 | Only part of the video | Off | Downloads only the part between the two times (see below). Not saved: it's off and blank every time the app opens. |
 
-**Live stream** sits in the main options, above **Show advanced options**. Everything from **Audio language** down is under **Show advanced options**, which opens the section and makes the window taller. While it's closed, the text next to the button lists any of those options that are on, so a hidden setting never changes a download by surprise. ClipClaw remembers whether you left it open.
+**Live stream** sits in the main options, above **Show advanced options**. Everything from **Audio language** down is under **Show advanced options**, which opens the section and makes the window taller. Nothing above it moves and the window doesn't get wider: see [Window layout](#window-layout). While it's closed, the text next to the button lists any of those options that are on, so a hidden setting never changes a download by surprise. A long list wraps instead of widening the window. ClipClaw remembers whether you left it open.
 
 Your settings are saved and come back next time you open the app.
 
@@ -242,6 +242,19 @@ python scripts/screenshots.py
 ```
 
 The script fills the window with example data, so it doesn't go online. The **Screenshots** workflow runs it on every push to `main` that touches the app or the guide, and opens a pull request when the pictures change.
+
+### Window layout
+
+A section that folds out or away (**Show advanced options**, **Live stream**, **Show tools and versions**) may only make the window taller or shorter. Nothing moves sideways, nothing above the section moves, and the window never gets wider. `tests/test_layout.py` checks this at text sizes 1.333 and 2.0, and fails on the old code.
+
+How the Options box keeps to that, in `App._fit_options` in `gui.py`:
+
+- Advanced options sits in its own frame (`adv_frame`) with its own grid columns, so its 30-character drop-downs can't widen the columns above.
+- Its first column and the first column above are set to the same `minsize`, worked out from each side's own widgets whether the section is open or not, so the second columns start in the same place. The third column above isn't matched to the advanced one: it stays as close as its own widgets allow, open or closed.
+- An empty frame (`adv_room`) that's never hidden is kept as wide as Advanced options, so the Options box has room for it while it's closed. Column 2 of the Options box takes any spare width, so the first two columns stay as narrow as their widgets.
+- The live stream hints and the "On: ..." summary get a `wraplength` from that width, so they wrap instead of widening the window.
+
+When you add a section that folds out, give it its own frame, reserve its width the same way, wrap any long text to the width that's already there, and add it to `tests/test_layout.py`.
 
 ### Releasing
 

@@ -1,0 +1,129 @@
+"""Folding a section out or back in (Advanced options, Live stream, the
+tools list) only makes the window taller or shorter. Nothing moves
+sideways, nothing above the section moves at all, and the window never
+gets wider. Checked at two text sizes, since Windows and macOS often run
+at 1.333 or 2.0."""
+
+import pytest
+
+SCALINGS = (1.333, 2.0)
+
+
+@pytest.fixture
+def window(tmp_path, monkeypatch):
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("CLIPCLAW_CONFIG_DIR", str(tmp_path))
+    from clipclaw import gui
+
+    made = []
+
+    def make(scaling):
+        try:
+            root = tk.Tk()
+        except tk.TclError:
+            pytest.skip("no display")
+        made.append(root)
+        root.tk.call("tk", "scaling", scaling)
+        return root, gui.App(root)
+
+    yield make
+    for root in made:
+        root.destroy()
+
+
+def _watched(app):
+    """Every widget that must stay put sideways, and the ones above the
+    Options box's fold-out sections, which mustn't move at all."""
+    upper = [app.convert_cb, app.rotate_rb, app.pillar_rb, app.gpu_cb, app.best_rb, app.mp4_rb,
+             app.mp3_rb, app.m4a_rb, app.adv_btn]
+    right = [app.update_btn, app.guide_btn]
+    lower = [app.download_btn, app.progress]
+    return upper, right, lower
+
+
+def _layout(root, app, below=()):
+    """The window width, where every watched widget sits sideways, and
+    how high up the ones above the fold sit (leaving out below)."""
+    root.update()
+    upper, right, lower = _watched(app)
+    xs = [w.winfo_rootx() for w in upper + right + lower]
+    ys = [w.winfo_rooty() for w in upper + right if w not in below]
+    return root.winfo_width(), xs, ys
+
+
+def _check_fold(root, app, fold, below=()):
+    width, xs, ys = _layout(root, app, below)
+    height = app.main.winfo_reqheight()
+    asked = root.winfo_reqwidth()
+    fold(True)
+    # The window itself may not be resized yet on a CI desktop, so check
+    # what it asks for. Compare with what it asked for before rather than
+    # its width: on a small CI screen the window can be narrower than it
+    # asks to be.
+    assert app.main.winfo_reqheight() > height
+    assert root.winfo_reqwidth() <= asked
+    assert _layout(root, app, below) == (width, xs, ys)
+    fold(False)
+    assert _layout(root, app, below) == (width, xs, ys)
+
+
+@pytest.mark.parametrize("scaling", SCALINGS)
+def test_advanced_options_only_make_the_window_taller(window, scaling):
+    root, app = window(scaling)
+    app._show_advanced(False)
+    _check_fold(root, app, app._show_advanced)
+
+
+@pytest.mark.parametrize("scaling", SCALINGS)
+def test_advanced_options_line_up_with_the_options_above(window, scaling):
+    """The second columns start in the same place. The third column above
+    stays as close as its own widgets allow: the wider advanced drop-downs
+    don't push it out."""
+    root, app = window(scaling)
+    app._show_advanced(True)
+    root.update()
+    assert app.audio_lang_box.winfo_rootx() == app.rotate_rb.winfo_rootx() == app.best_rb.winfo_rootx()
+    widest = max(w.winfo_reqwidth() for w in (app.rotate_rb, app.best_rb, app.mp3_rb))
+    assert app.pillar_rb.winfo_rootx() - app.rotate_rb.winfo_rootx() == widest + 10
+    assert app.pillar_rb.winfo_rootx() < app.lookup_btn.winfo_rootx()
+
+
+@pytest.mark.parametrize("scaling", SCALINGS)
+def test_live_stream_with_advanced_open_or_closed(window, scaling):
+    root, app = window(scaling)
+
+    def live(on):
+        app.live_var.set(on)
+        app._toggle_live()
+
+    for shown in (False, True):
+        app._show_advanced(shown)
+        # The Advanced options button sits below the live stream rows.
+        _check_fold(root, app, live, below=[app.adv_btn])
+
+
+@pytest.mark.parametrize("scaling", SCALINGS)
+def test_long_summary_wraps_instead_of_widening(window, scaling):
+    root, app = window(scaling)
+    app._show_advanced(False)
+    width, xs, _ = _layout(root, app)
+    asked = root.winfo_reqwidth()
+    app.audio_choices = {"Japanese": "ja"}
+    app.audio_lang_var.set("Japanese")
+    for var in (app.burn_var, app.playlists_var, app.cookies_on_var, app.section_var):
+        var.set(True)
+    app._apply_option_states()
+    assert app.adv_summary.cget("text").count(",") == 4
+    assert _layout(root, app)[:2] == (width, xs)
+    assert root.winfo_reqwidth() <= asked
+
+
+@pytest.mark.parametrize("scaling", SCALINGS)
+def test_tools_list_moves_nothing_sideways(window, scaling):
+    root, app = window(scaling)
+    app._show_tools_box(False)
+    width, xs, _ = _layout(root, app)
+    asked = root.winfo_reqwidth()
+    app._show_tools_box(True)
+    assert root.winfo_reqwidth() <= asked
+    assert _layout(root, app)[:2] == (width, xs)

@@ -337,88 +337,99 @@ class App:
         for w in self.live_opts:
             w.grid_remove()
         self.live_hint, self.live_note = live_hint, live_note
-        self._wrap_live_hints(opt_box)
-        opt_box.bind("<Configure>", lambda e: self._wrap_live_hints(opt_box), add="+")
 
         # Everything below here is tucked away until "Advanced options"
-        # is opened, so the window starts small.
+        # is opened, so the window starts small. It sits in a frame of its
+        # own, with its own columns, so its wider boxes never move the
+        # options above. The Options box always keeps room for its width
+        # (see _fit_options), so opening it only makes the
+        # window taller: it never gets wider and nothing above moves.
         adv_bar = ttk.Frame(opt_box)
         adv_bar.grid(row=10, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self.adv_btn = ttk.Button(adv_bar, command=self._toggle_advanced, width=24)
         self.adv_btn.pack(side="left")
         self.adv_summary = ttk.Label(adv_bar, foreground="#666")
         self.adv_summary.pack(side="left", padx=(10, 0))
-        self.ADV_FIRST_ROW = 11
+        adv = ttk.Frame(opt_box)
+        adv.grid(row=11, column=0, columnspan=3, sticky="w")
+        self.adv_frame = adv
+        # Never hidden, no height: holds the Options box at the width
+        # Advanced options needs, even while it's closed.
+        self.adv_room = ttk.Frame(opt_box, width=1, height=1)
+        self.adv_room.grid(row=12, column=0, columnspan=3, sticky="w")
+        # Any spare width goes to the last column, so the first two stay
+        # as narrow as their own widgets.
+        opt_box.columnconfigure(2, weight=1)
 
         # Audio language
-        ttk.Label(opt_box, text="Audio language:").grid(row=11, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(adv, text="Audio language:").grid(row=0, column=0, sticky="w", pady=(6, 0))
         self.audio_lang_var = tk.StringVar()
         self.audio_lang_box = ttk.Combobox(
-            opt_box, textvariable=self.audio_lang_var, state="readonly", width=30, height=16,
+            adv, textvariable=self.audio_lang_var, state="readonly", width=30, height=16,
         )
-        self.audio_lang_box.grid(row=11, column=1, sticky="w", pady=(6, 0))
+        self.audio_lang_box.grid(row=0, column=1, sticky="w", pady=(6, 0))
         self.audio_lang_box.bind("<<ComboboxSelected>>", lambda e: self._on_option_change())
         self.lookup_btn = ttk.Button(
-            opt_box, text="Find this video's languages", command=self.find_languages, state="disabled",
+            adv, text="Find this video's languages", command=self.find_languages, state="disabled",
         )
-        self.lookup_btn.grid(row=11, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
+        self.lookup_btn.grid(row=0, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
 
         # Burned-in subtitles
         self.burn_var = tk.BooleanVar(value=self.settings.burn_subs)
         self.burn_cb = ttk.Checkbutton(
-            opt_box, text="Burn in subtitles:", variable=self.burn_var, command=self._on_option_change,
+            adv, text="Burn in subtitles:", variable=self.burn_var, command=self._on_option_change,
         )
-        self.burn_cb.grid(row=12, column=0, sticky="w", pady=(6, 0))
+        self.burn_cb.grid(row=1, column=0, sticky="w", pady=(6, 0))
         self.subs_lang_var = tk.StringVar()
         self.subs_lang_box = ttk.Combobox(
-            opt_box, textvariable=self.subs_lang_var, state="readonly", width=30, height=16,
+            adv, textvariable=self.subs_lang_var, state="readonly", width=30, height=16,
         )
-        self.subs_lang_box.grid(row=12, column=1, sticky="w", pady=(6, 0))
+        self.subs_lang_box.grid(row=1, column=1, sticky="w", pady=(6, 0))
         self.subs_lang_box.bind("<<ComboboxSelected>>", lambda e: self._on_option_change())
         self.subs_auto_var = tk.BooleanVar(value=self.settings.subs_auto)
         self.subs_auto_cb = ttk.Checkbutton(
-            opt_box, text="Use auto-generated captions if needed", variable=self.subs_auto_var,
+            adv, text="Use auto-generated captions if needed", variable=self.subs_auto_var,
             command=self._on_option_change,
         )
-        self.subs_auto_cb.grid(row=12, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
+        self.subs_auto_cb.grid(row=1, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
         self.audio_choices: Dict[str, str] = {}
         self.subs_choices: Dict[str, str] = {}
         self._fill_languages(None)
 
         ttk.Checkbutton(
-            opt_box,
+            adv,
             text="Download whole playlists and channels",
             variable=self.playlists_var,
             command=self._on_option_change,
-        ).grid(row=13, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
         # Off every time the app opens, like "Only part of the video". The
         # browser picked last time is remembered.
         self.cookies_on_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(
-            opt_box, text="Use cookies from:", variable=self.cookies_on_var,
+            adv, text="Use cookies from:", variable=self.cookies_on_var,
             command=self._apply_option_states,
-        ).grid(row=14, column=0, sticky="w", pady=(6, 0))
+        ).grid(row=3, column=0, sticky="w", pady=(6, 0))
         browsers = [b for b in COOKIE_BROWSERS if b != "safari" or paths.system() == "macos"]
         self.cookie_names = {b.capitalize(): b for b in browsers}
         current = self.settings.cookies_browser
         self.cookies_var = tk.StringVar(value=(current if current in browsers else "firefox").capitalize())
         self.cookies_box = ttk.Combobox(
-            opt_box, textvariable=self.cookies_var, state="readonly", width=30,
+            adv, textvariable=self.cookies_var, state="readonly", width=30,
             values=list(self.cookie_names),
         )
-        self.cookies_box.grid(row=14, column=1, sticky="w", pady=(6, 0))
+        self.cookies_box.grid(row=3, column=1, sticky="w", pady=(6, 0))
         self.cookies_box.bind("<<ComboboxSelected>>", lambda e: self._on_option_change())
         ttk.Label(
-            opt_box,
+            adv,
             text="For age-restricted or members-only videos. Sign in to the site in that browser "
             "first. Firefox works best.",
             foreground="#666",
             wraplength=340,
-        ).grid(row=14, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
+        ).grid(row=3, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
 
-        section = ttk.Frame(opt_box)
-        section.grid(row=15, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        section = ttk.Frame(adv)
+        section.grid(row=4, column=0, columnspan=3, sticky="w", pady=(8, 0))
         # Off every time the app opens, so a clip setting from last time
         # never cuts a download short by surprise.
         self.section_var = tk.BooleanVar(value=False)
@@ -438,7 +449,8 @@ class App:
             section, text="(m:ss or h:mm:ss)", foreground="#666"
         ).pack(side="left")
         self.opt_box = opt_box
-        self.advanced = [w for w in opt_box.grid_slaves() if int(w.grid_info()["row"]) >= self.ADV_FIRST_ROW]
+        self._fit_options(opt_box)
+        opt_box.bind("<Configure>", lambda e: self._fit_options(opt_box), add="+")
         self._show_advanced(self.settings.show_advanced, resize=False, force=True)
         self._show_tools_box(self.settings.show_tools, resize=False, force=True)
 
@@ -510,17 +522,17 @@ class App:
         self._resize_around(change, show, True)
         self._apply_option_states()
 
-    def _wrap_live_hints(self, box) -> None:
-        """Wrap the two live stream hints to the width the other options
-        already take, so the live stream rows never widen the Options box
-        or move the columns above them. The widths are worked out from the
-        other widgets only: measuring the grid itself would count the
-        hints too, and they could then never shrink back."""
-        live = {self.live_hint, self.live_note, *self.live_opts}
-        cols = [0, 0, 0]
+    @staticmethod
+    def _grid_columns(box, skip, least=(0, 0, 0)) -> List[int]:
+        """How wide each of the box's three grid columns has to be for its
+        widgets, leaving out the ones in skip, and at least as wide as
+        least. Worked out from the widgets rather than from the grid
+        itself, which would count the skipped widgets too, so they could
+        never shrink back."""
+        cols = list(least)
         spans = []
         for w in box.grid_slaves():
-            if w in live:
+            if w in skip:
                 continue
             info = w.grid_info()
             col, span = int(info["column"]), int(info["columnspan"])
@@ -536,11 +548,45 @@ class App:
             short = need - sum(cols[col:col + span])
             if short > 0:
                 cols[min(col + span, 3) - 1] += short
+        return cols
+
+    def _fit_options(self, box) -> None:
+        """Keep the Options box the same width and its columns in the same
+        place whatever is folded out.
+
+        Advanced options has its own columns. Its first column and the
+        first column above are made the same width, so the second
+        columns start in the same place (both measured from their own
+        widgets, hidden or not). The third column above stays as close
+        as its own widgets allow, even though the advanced drop-downs
+        are wider. The Options box always keeps room for the whole
+        section, open or closed. The live stream hints and the "On: ..." summary wrap to
+        the width that's left, so they never widen the window either."""
+        live = {self.live_hint, self.live_note, *self.live_opts}
+        others = live | {self.adv_frame, self.adv_room, self.adv_summary.master}
+        upper = self._grid_columns(box, others)
+        lower = self._grid_columns(self.adv_frame, set())
+        least = (max(upper[0], lower[0]), 0, 0)
+        for grid in (box, self.adv_frame):
+            if _px(grid.grid_columnconfigure(0, "minsize")) != least[0]:
+                grid.grid_columnconfigure(0, minsize=least[0])
+        # Measures the section even while it's hidden.
+        self.adv_frame.update_idletasks()
+        room = self.adv_frame.winfo_reqwidth()
+        if _px(self.adv_room.cget("width")) != room:
+            self.adv_room.configure(width=room)
+        cols = self._grid_columns(box, live | {self.adv_frame, self.adv_summary.master}, least)
+        total = sum(cols)
         # A few pixels spare: a label can be a little wider than its
         # wraplength.
-        for label, width in ((self.live_hint, cols[1] + cols[2] - 6), (self.live_note, sum(cols) - 22 - 6)):
+        wraps = (
+            (self.live_hint, cols[1] + cols[2] - 6),
+            (self.live_note, total - 22 - 6),
+            (self.adv_summary, total - self.adv_btn.winfo_reqwidth() - 10 - 6),
+        )
+        for label, width in wraps:
             width = max(width, 120)
-            if int(float(str(label.cget("wraplength")))) != width:
+            if _px(label.cget("wraplength")) != width:
                 label.configure(wraplength=width)
 
     def _toggle_tools(self) -> None:
@@ -554,11 +600,10 @@ class App:
             return
 
         def change() -> None:
-            for w in self.advanced:
-                if show:
-                    w.grid()
-                else:
-                    w.grid_remove()
+            if show:
+                self.adv_frame.grid()
+            else:
+                self.adv_frame.grid_remove()
             self.adv_shown = show
             self.adv_btn.configure(text=ADV_HIDE if show else ADV_SHOW)
             self._update_advanced_summary()
@@ -1425,6 +1470,14 @@ class App:
                 self.worker.join(timeout=10)
         self._save_settings()
         self.root.destroy()
+
+
+def _px(value) -> int:
+    """A Tk size option as whole pixels; unset counts as 0."""
+    try:
+        return int(float(str(value)))
+    except ValueError:
+        return 0
 
 
 def _and(names: List[str]) -> str:
