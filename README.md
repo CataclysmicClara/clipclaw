@@ -196,6 +196,14 @@ python tests/smoke.py   # downloads the real tools and converts a test clip
 
 One-time setup: on pypi.org, go to Your account > Publishing and add a pending publisher with project `clipclaw`, your GitHub repo, workflow `publish.yml` and environment `pypi`.
 
+### CI
+
+`.github/workflows/ci.yml` runs the tests on Windows, macOS and Linux, plus these jobs:
+
+- `build` builds the wheel and sdist, runs `twine check` and uploads them as the `dist` artifact.
+- `build-download-check` runs after `build` and downloads `dist` the same way the publish workflow does, then checks the file hashes match. Keep the download in its own job. GitHub's artifact list lags behind an upload, so a download in the same job often fails with "Artifact not found" on the first run.
+- `site-check` and `ntfy-check` test the NT News extractor and bug report delivery against the live sites.
+
 ## License
 
 MIT. The downloaded tools have their own licenses. The ffmpeg builds are GPL.
