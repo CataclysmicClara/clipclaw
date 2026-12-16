@@ -121,7 +121,7 @@ A recording runs until the stream ends or you press **Stop recording** (see belo
 
 ### Show advanced options
 
-Press **Show advanced options** to open five more options. The window grows taller to fit them, and the button changes to **Hide advanced options**. ClipClaw remembers whether you left it open.
+Press **Show advanced options** to open five more options. The window grows taller to fit them, and the button changes to **Hide advanced options**. Nothing above them moves and the window doesn't get wider, because the Options box always keeps room for them. Their boxes line up with the columns of the options above. ClipClaw remembers whether you left it open.
 
 ![Advanced options open](screenshots/advanced-open.png)
 
@@ -192,7 +192,7 @@ If the end time comes before the start, ClipClaw tells you and doesn't start. If
 
 ### The summary next to Show advanced options
 
-When the advanced options are hidden, the grey text next to the button lists any of them that are switched on, for example "On: Spanish audio, English subtitles burned in, whole playlists, only part of the video". A hidden setting can't change a download without you noticing.
+When the advanced options are hidden, the grey text next to the button lists any of them that are switched on, for example "On: Spanish audio, English subtitles burned in, whole playlists, only part of the video". A hidden setting can't change a download without you noticing. A long list wraps onto a second line instead of making the window wider.
 
 ![Advanced options hidden, with the On: summary next to the button](screenshots/advanced-summary.png)
 
