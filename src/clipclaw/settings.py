@@ -39,6 +39,14 @@ class Settings:
     # Use the site's auto-generated (or auto-translated) captions when there
     # are no proper subtitles in that language.
     subs_auto: bool = True
+    # Live streams. The Live stream tick box itself is off every time the
+    # app opens, like "Only part of the video"; these choices are kept.
+    # Record from the start of the stream instead of from now.
+    live_from_start: bool = False
+    # Wait for a scheduled stream to start, checking every 30 seconds.
+    live_wait: bool = False
+    # Convert the MPEG-TS recording with ffmpeg once it ends.
+    live_convert: bool = False
     # Advanced options open or closed in the window.
     show_advanced: bool = False
     # The list of tools and their versions open or closed.

@@ -38,7 +38,7 @@ Press **Guide** at the top right of the window for the full user guide, with a p
 
 The list of tools and their versions is hidden behind **Show tools and versions**. While it's hidden, a red flag next to the button names any tool that's missing, and an amber flag names one that couldn't update or a newer ClipClaw.
 
-The status line under the buttons shows the progress of the current step with a time left: downloading, cutting a clip and converting. With several links it starts with `[3/12]`.
+The status line under the buttons shows the progress of the current step with a time left: downloading, cutting a clip and converting. With several links it starts with `[3/12]`. A live recording shows the time and size so far instead, and the bar moves back and forth.
 
 The log box says in plain words what yt-dlp is doing, for example "Asking YouTube which formats it offers, posing as its Samsung TV app" instead of "Downloading tv samsung player API JSON". Warnings and errors always show as yt-dlp wrote them. Tick **Show yt-dlp's own messages** under the log to see the original lines. Bug reports always include the original lines, whichever view you have on.
 
@@ -53,6 +53,10 @@ The log box says in plain words what yt-dlp is doing, for example "Asking YouTub
 | Highest available MP4 | | Only applies when conversion is off. Gets the best MP4 stream. If a site has no MP4, it downloads the best format and remuxes it to MP4. |
 | Use the graphics card when it can | On | Only applies when converting or burning in subtitles. Converts with the graphics card's video encoder if this computer has one that works (see below), which is several times faster than the CPU. |
 | Audio only: MP3 / M4A | Off, MP3 | Saves just the sound. MP3 is the highest VBR quality. M4A keeps the site's AAC audio as it is when there is one, so nothing is re-encoded. Turns conversion off. |
+| Live stream | Off | Records a live stream as MPEG-TS until it ends or you press **Stop recording** (see below). Not saved: it's off every time the app opens. The three choices that fold out under it are saved. |
+| Start recording: From now / From the start | From now | Only applies to live streams. From the start passes `--live-from-start`. |
+| Wait until it starts (checks every 30 seconds) | Off | Only applies to live streams. Passes `--wait-for-video 30-30`. |
+| Convert with ffmpeg when it ends | Off | Only applies to live streams. Converts the `.ts` recording once it ends, following the options above it. |
 | Audio language | Original language | Picks the audio track in that language when a video has more than one, for example a YouTube video with dubbed audio. If a video has no track in that language, you get the original audio and the log says so. Also applies to Audio only. |
 | Burn in subtitles | Off, English | Draws the subtitles in that language into the picture, so they show in every player. This re-encodes the video (see below). If a video has no subtitles in that language, it's saved without them and the log says so. Not available with Audio only. |
 | Use auto-generated captions if needed | On | Only applies when burning in subtitles. Uses the site's automatic captions (on YouTube, also automatic translations) when there are no proper subtitles in that language. |
@@ -60,7 +64,7 @@ The log box says in plain words what yt-dlp is doing, for example "Asking YouTub
 | Use cookies from | Off, Firefox | Lets yt-dlp use your sign-in from a browser (see below). The box is off every time the app opens. The browser you picked last time is remembered. |
 | Only part of the video | Off | Downloads only the part between the two times (see below). Not saved: it's off and blank every time the app opens. |
 
-Everything from **Audio language** down is under **Show advanced options**, which opens the section and makes the window taller. While it's closed, the text next to the button lists any of those options that are on, so a hidden setting never changes a download by surprise. ClipClaw remembers whether you left it open.
+**Live stream** sits in the main options, above **Show advanced options**. Everything from **Audio language** down is under **Show advanced options**, which opens the section and makes the window taller. While it's closed, the text next to the button lists any of those options that are on, so a hidden setting never changes a download by surprise. ClipClaw remembers whether you left it open.
 
 Your settings are saved and come back next time you open the app.
 
@@ -92,6 +96,40 @@ The cut is exact to the frame, which means yt-dlp re-encodes the clip. The file 
 When **Use the graphics card when it can** is on, the clip is cut with the same graphics card encoder as the 1080p50 conversion (see below), even with conversion off. If none works, or the graphics card fails on that clip, ClipClaw cuts it again on the CPU with x264. Audio-only clips never use the graphics card.
 
 Re-encoding a long or high-resolution clip on the CPU takes a while, sometimes longer than the clip itself on an older PC. While it runs, the status line shows "Cutting the clip" with a percentage and the time left. If yt-dlp can't tell how long the video is, it shows how much of the clip is done instead.
+
+### Live streams
+
+Tick **Live stream** and three choices fold out under it. ClipClaw then passes these to yt-dlp:
+
+| Choice | yt-dlp option |
+| --- | --- |
+| Always | `--hls-use-mpegts --fixup never` |
+| From the start | `--live-from-start` |
+| Wait until it starts | `--wait-for-video 30-30` |
+
+`--hls-use-mpegts` is always on and has no tick box. MPEG-TS plays even when the recording is cut off, so a stopped recording, a dropped connection or a crash never leaves a broken file. `--fixup never` stops yt-dlp turning the TS into an MP4 when the stream ends, and ClipClaw leaves out `-x`, `--remux-video`, `--download-sections` and the subtitle options for the same reason. The format choice follows the main options, but AV1 video is skipped when there's another choice, because yt-dlp saves AV1 live streams as MP4 instead of TS (Twitch offers AV1). `--wait-for-video 30-30` sets the shortest and longest wait both to 30 seconds, so yt-dlp checks every 30 seconds even when the site says the stream starts hours from now. While it waits, the countdown goes to the status line, and the lookups that find nothing are left out of the log.
+
+The recording goes straight into the Save to folder, not the hidden temp folder, so it's never deleted. ClipClaw finds it from yt-dlp's `[download] Destination:` lines, however the recording ends:
+
+- **The stream ends.** yt-dlp finishes as usual.
+- **Stop recording.** The Cancel button says **Stop recording** while yt-dlp records or waits. It stops yt-dlp and ffmpeg the same way Cancel does (`taskkill /T /F` on Windows, SIGTERM to the process group elsewhere), then keeps yt-dlp's `.part` file. The rest of the batch is skipped.
+- **The connection drops.** yt-dlp exits with an error. ClipClaw keeps the file and logs the error, and the link doesn't count as failed, so Retry failed never records it again.
+- **Cancel or closing the window.** The recording is kept and the log names it, but it isn't converted.
+
+Every kept file is renamed for what it holds: an MPEG-TS file ends in `.ts`, whatever yt-dlp called it. **From the start** on YouTube records the video and audio separately and yt-dlp joins them when the stream ends. If you stop it first, ClipClaw joins them itself into an MKV with ffmpeg (`-c copy`), or keeps them as two files if ffmpeg can't.
+
+With **Convert with ffmpeg when it ends** ticked, ClipClaw converts the recording once it's kept:
+
+| Main options | Result |
+| --- | --- |
+| Audio only, MP3 | `-c:a libmp3lame -q:a 0` |
+| Audio only, M4A | `-c:a copy`, or AAC at 192 kbit/s if the audio isn't AAC |
+| Convert to 1080p50 | the usual 1080p50 conversion, on the graphics card when it can |
+| Neither | `-c copy` into an MP4 with `+faststart` |
+
+The recording is deleted once the converted file is in place. If the conversion fails or is cancelled, the recording stays.
+
+On Twitch, paste the channel link. When the channel is offline, yt-dlp reports "The channel is not currently live" and `--wait-for-video` retries every 30 seconds. `--live-from-start` on Twitch downloads the broadcast's VOD while it's still being written, so it only works when the streamer saves past broadcasts. Otherwise yt-dlp warns and records from now. Other sites ignore `--live-from-start`.
 
 ### Playlists and channels
 

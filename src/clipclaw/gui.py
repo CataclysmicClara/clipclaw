@@ -26,7 +26,15 @@ from . import (
     subtitles,
     tools as tools_mod,
 )
-from .downloader import Cancelled, Job, Languages, Tools, find_languages, find_tools, parse_section
+from .downloader import (
+    Cancelled,
+    Job,
+    Languages,
+    Tools,
+    find_languages,
+    find_tools,
+    parse_section,
+)
 from .settings import (
     AUDIO_M4A,
     AUDIO_MP3,
@@ -45,6 +53,12 @@ TOOLS_SHOW = "Show tools and versions"
 TOOLS_HIDE = "Hide tools and versions"
 ADV_SHOW = "Show advanced options"
 ADV_HIDE = "Hide advanced options"
+# The button above Retry failed says this while a live stream is
+# recording (or waiting to start), and Cancel the rest of the time.
+STOP_RECORDING = "Stop recording"
+CANCEL = "Cancel"
+LIVE_NOW = "now"
+LIVE_START = "start"
 # Status colours, the same in the Tools box and the flags beside it.
 GREEN = "#1a7f37"
 AMBER = "#9a6700"
@@ -269,47 +283,92 @@ class App:
         )
         self.m4a_rb.grid(row=4, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
 
+        # Live streams. The tick box is off every time the app opens, like
+        # "Only part of the video"; its choices below are remembered. They
+        # fold out only while it's ticked.
+        live_box = ttk.Frame(opt_box)
+        live_box.grid(row=5, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        self.live_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            live_box, text="Live stream", variable=self.live_var, command=self._toggle_live,
+        ).grid(row=0, column=0, sticky="w")
+        ttk.Label(
+            live_box, text="Records until the stream ends or you press Stop recording.", foreground=GREY,
+        ).grid(row=0, column=1, sticky="w", padx=(10, 0))
+        live_opts = ttk.Frame(live_box)
+        live_opts.grid(row=1, column=0, columnspan=2, sticky="w", padx=(22, 0))
+        self.live_start_var = tk.StringVar(value=LIVE_START if self.settings.live_from_start else LIVE_NOW)
+        self.live_wait_var = tk.BooleanVar(value=self.settings.live_wait)
+        self.live_convert_var = tk.BooleanVar(value=self.settings.live_convert)
+        ttk.Label(live_opts, text="Start recording:").grid(row=0, column=0, sticky="w", pady=(4, 0))
+        ttk.Radiobutton(
+            live_opts, text="From now", value=LIVE_NOW, variable=self.live_start_var,
+            command=self._on_option_change,
+        ).grid(row=0, column=1, sticky="w", padx=(8, 0), pady=(4, 0))
+        ttk.Radiobutton(
+            live_opts, text="From the start", value=LIVE_START, variable=self.live_start_var,
+            command=self._on_option_change,
+        ).grid(row=0, column=2, sticky="w", padx=(10, 0), pady=(4, 0))
+        ttk.Checkbutton(
+            live_opts, text="Wait until it starts (checks every 30 seconds)",
+            variable=self.live_wait_var, command=self._on_option_change,
+        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        ttk.Checkbutton(
+            live_opts, text="Convert with ffmpeg when it ends", variable=self.live_convert_var,
+            command=self._on_option_change,
+        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        ttk.Label(
+            live_opts,
+            text="Saved as MPEG-TS (.ts), which plays even if the recording stops early. Converting "
+            "follows the options above: a 1080p50 MP4, an MP3 or M4A, or else an MP4 with the "
+            "streams copied as they are.",
+            foreground=GREY,
+            wraplength=round(520 * scale),
+        ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        self.live_opts = live_opts
+        live_opts.grid_remove()
+
         # Everything below here is tucked away until "Advanced options"
         # is opened, so the window starts small.
         adv_bar = ttk.Frame(opt_box)
-        adv_bar.grid(row=5, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        adv_bar.grid(row=6, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self.adv_btn = ttk.Button(adv_bar, command=self._toggle_advanced, width=24)
         self.adv_btn.pack(side="left")
         self.adv_summary = ttk.Label(adv_bar, foreground="#666")
         self.adv_summary.pack(side="left", padx=(10, 0))
-        self.ADV_FIRST_ROW = 6
+        self.ADV_FIRST_ROW = 7
 
         # Audio language
-        ttk.Label(opt_box, text="Audio language:").grid(row=6, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(opt_box, text="Audio language:").grid(row=7, column=0, sticky="w", pady=(6, 0))
         self.audio_lang_var = tk.StringVar()
         self.audio_lang_box = ttk.Combobox(
             opt_box, textvariable=self.audio_lang_var, state="readonly", width=30, height=16,
         )
-        self.audio_lang_box.grid(row=6, column=1, sticky="w", pady=(6, 0))
+        self.audio_lang_box.grid(row=7, column=1, sticky="w", pady=(6, 0))
         self.audio_lang_box.bind("<<ComboboxSelected>>", lambda e: self._on_option_change())
         self.lookup_btn = ttk.Button(
             opt_box, text="Find this video's languages", command=self.find_languages, state="disabled",
         )
-        self.lookup_btn.grid(row=6, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
+        self.lookup_btn.grid(row=7, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
 
         # Burned-in subtitles
         self.burn_var = tk.BooleanVar(value=self.settings.burn_subs)
         self.burn_cb = ttk.Checkbutton(
             opt_box, text="Burn in subtitles:", variable=self.burn_var, command=self._on_option_change,
         )
-        self.burn_cb.grid(row=7, column=0, sticky="w", pady=(6, 0))
+        self.burn_cb.grid(row=8, column=0, sticky="w", pady=(6, 0))
         self.subs_lang_var = tk.StringVar()
         self.subs_lang_box = ttk.Combobox(
             opt_box, textvariable=self.subs_lang_var, state="readonly", width=30, height=16,
         )
-        self.subs_lang_box.grid(row=7, column=1, sticky="w", pady=(6, 0))
+        self.subs_lang_box.grid(row=8, column=1, sticky="w", pady=(6, 0))
         self.subs_lang_box.bind("<<ComboboxSelected>>", lambda e: self._on_option_change())
         self.subs_auto_var = tk.BooleanVar(value=self.settings.subs_auto)
         self.subs_auto_cb = ttk.Checkbutton(
             opt_box, text="Use auto-generated captions if needed", variable=self.subs_auto_var,
             command=self._on_option_change,
         )
-        self.subs_auto_cb.grid(row=7, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
+        self.subs_auto_cb.grid(row=8, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
         self.audio_choices: Dict[str, str] = {}
         self.subs_choices: Dict[str, str] = {}
         self._fill_languages(None)
@@ -319,7 +378,7 @@ class App:
             text="Download whole playlists and channels",
             variable=self.playlists_var,
             command=self._on_option_change,
-        ).grid(row=8, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ).grid(row=9, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
         # Off every time the app opens, like "Only part of the video". The
         # browser picked last time is remembered.
@@ -327,7 +386,7 @@ class App:
         ttk.Checkbutton(
             opt_box, text="Use cookies from:", variable=self.cookies_on_var,
             command=self._apply_option_states,
-        ).grid(row=9, column=0, sticky="w", pady=(6, 0))
+        ).grid(row=10, column=0, sticky="w", pady=(6, 0))
         browsers = [b for b in COOKIE_BROWSERS if b != "safari" or paths.system() == "macos"]
         self.cookie_names = {b.capitalize(): b for b in browsers}
         current = self.settings.cookies_browser
@@ -336,7 +395,7 @@ class App:
             opt_box, textvariable=self.cookies_var, state="readonly", width=30,
             values=list(self.cookie_names),
         )
-        self.cookies_box.grid(row=9, column=1, sticky="w", pady=(6, 0))
+        self.cookies_box.grid(row=10, column=1, sticky="w", pady=(6, 0))
         self.cookies_box.bind("<<ComboboxSelected>>", lambda e: self._on_option_change())
         ttk.Label(
             opt_box,
@@ -344,17 +403,18 @@ class App:
             "first. Firefox works best.",
             foreground="#666",
             wraplength=340,
-        ).grid(row=9, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
+        ).grid(row=10, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
 
         section = ttk.Frame(opt_box)
-        section.grid(row=10, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        section.grid(row=11, column=0, columnspan=3, sticky="w", pady=(8, 0))
         # Off every time the app opens, so a clip setting from last time
         # never cuts a download short by surprise.
         self.section_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(
+        self.section_cb = ttk.Checkbutton(
             section, text="Only part of the video, from", variable=self.section_var,
             command=self._apply_option_states,
-        ).pack(side="left")
+        )
+        self.section_cb.pack(side="left")
         self.start_var = tk.StringVar()
         self.end_var = tk.StringVar()
         self.start_entry = ttk.Entry(section, textvariable=self.start_var, width=9)
@@ -423,6 +483,19 @@ class App:
         self._show_advanced(not self.adv_shown)
         self.settings.show_advanced = self.adv_shown
         self._save_settings()
+
+    def _toggle_live(self) -> None:
+        """Fold the live stream choices out or back in."""
+        show = self.live_var.get()
+
+        def change() -> None:
+            if show:
+                self.live_opts.grid()
+            else:
+                self.live_opts.grid_remove()
+
+        self._resize_around(change, show, True)
+        self._apply_option_states()
 
     def _toggle_tools(self) -> None:
         self._show_tools_box(not self.tools_shown)
@@ -524,14 +597,15 @@ class App:
         lang = self.audio_choices.get(self.audio_lang_var.get(), "")
         if lang:
             on.append(f"{subtitles.LANGUAGES.get(lang.split('-')[0].lower(), lang)} audio")
-        if self.burn_var.get() and not self.audio_var.get():
+        live = self.live_var.get()
+        if self.burn_var.get() and not self.audio_var.get() and not live:
             code = self.subs_choices.get(self.subs_lang_var.get(), "")
             on.append(f"{subtitles.LANGUAGES.get(code.split('-')[0].lower(), code)} subtitles burned in")
         if self.playlists_var.get():
             on.append("whole playlists")
         if self.cookies_on_var.get():
             on.append(f"cookies from {self.cookies_var.get()}")
-        if self.section_var.get():
+        if self.section_var.get() and not live:
             on.append("only part of the video")
         self.adv_summary.configure(text="On: " + ", ".join(on) if on else "")
 
@@ -649,14 +723,18 @@ class App:
             for w in widgets:
                 w.state(["!disabled"] if on else ["disabled"])
 
-        burning = self.burn_var.get() and not audio
-        enable([self.convert_cb, self.burn_cb], not audio)
+        # Live streams have no subtitles to burn in and can't be cut.
+        live = self.live_var.get()
+        burning = self.burn_var.get() and not audio and not live
+        enable([self.convert_cb], not audio)
+        enable([self.burn_cb], not audio and not live)
         enable([self.rotate_rb, self.pillar_rb], converting)
         enable([self.gpu_cb], converting or burning)
         enable([self.subs_auto_cb], burning)
         enable([self.best_rb, self.mp4_rb], not audio and not self.convert_var.get())
         enable([self.mp3_rb, self.m4a_rb], audio)
-        enable([self.start_entry, self.end_entry], self.section_var.get())
+        enable([self.section_cb], not live)
+        enable([self.start_entry, self.end_entry], self.section_var.get() and not live)
         # "readonly" keeps the box a drop-down list when it's enabled.
         self.cookies_box.state(["!disabled", "readonly"] if self.cookies_on_var.get() else ["disabled"])
         self.subs_lang_box.state(["!disabled", "readonly"] if burning else ["disabled"])
@@ -679,6 +757,9 @@ class App:
         self.settings.burn_subs = self.burn_var.get()
         self.settings.subs_lang = self.subs_choices.get(self.subs_lang_var.get(), self.settings.subs_lang)
         self.settings.subs_auto = self.subs_auto_var.get()
+        self.settings.live_from_start = self.live_start_var.get() == LIVE_START
+        self.settings.live_wait = self.live_wait_var.get()
+        self.settings.live_convert = self.live_convert_var.get()
         try:
             settings_mod.save(self.settings)
         except OSError as exc:
@@ -744,6 +825,8 @@ class App:
         if not self.looking_up:
             self.lookup_btn.configure(state="normal" if ready else "disabled")
         self.cancel_btn.configure(state="normal" if busy and self.job else "disabled")
+        if not busy:
+            self.cancel_btn.configure(text=CANCEL)
         self.update_btn.configure(state="disabled" if busy else "normal")
         can_retry = bool(self.failed) and ready and not busy
         self.retry_btn.configure(
@@ -1048,8 +1131,9 @@ class App:
     def _run_items(self, items: List[Item]) -> None:
         if not self.tools or self.busy:
             return
+        live = self.live_var.get()
         section = None
-        if self.section_var.get():
+        if self.section_var.get() and not live:
             try:
                 section = parse_section(self.start_var.get(), self.end_var.get())
             except ValueError as exc:
@@ -1070,6 +1154,8 @@ class App:
             log=lambda m: self.events.put(("log", m)),
             progress=lambda label, pct: self.events.put(("progress", label, pct)),
             section=section,
+            live=live,
+            recording=lambda on: self.events.put(("recording", on)),
         )
         self.failed = []
         self._set_busy(True)
@@ -1112,9 +1198,13 @@ class App:
                         # the playlist link, to be read again on retry.
                         failed.append((url, whole))
                         self.events.put(("log", f"Failed: {exc}"))
+                    if job.stopped:
+                        # Stop recording keeps this recording and skips
+                        # the rest of the batch, like Cancel.
+                        break
             if cancelled:
                 self.events.put(("log", "Cancelled."))
-            self.events.put(("download_done", done, failed))
+            self.events.put(("download_done", done, failed, job.stopped))
 
         self.worker = threading.Thread(target=work, daemon=True)
         self.worker.start()
@@ -1177,6 +1267,11 @@ class App:
             self._log("These are now at the top of the language lists.")
 
     def cancel(self) -> None:
+        if self.job and self.job.recording:
+            # Ends the recording and keeps it (and converts it, if ticked).
+            threading.Thread(target=self.job.stop_recording, daemon=True).start()
+            self.status_var.set("Stopping the recording...")
+            return
         if self.job:
             # Stopping the processes can take a moment on Windows
             # (taskkill), so keep the window responsive.
@@ -1227,6 +1322,18 @@ class App:
             else:
                 self.progress.configure(value=pct)
                 self.status_var.set(f"{self.item_prefix}{label}  {pct:.0f}%")
+        elif kind == "recording":
+            # A live recording started or ended: Cancel becomes Stop
+            # recording, and the bar moves without a percentage.
+            on = event[1]
+            if self.busy:
+                self.cancel_btn.configure(text=STOP_RECORDING if on else CANCEL)
+            if on:
+                self.progress.configure(mode="indeterminate")
+                self.progress.start(12)
+            else:
+                self.progress.stop()
+                self.progress.configure(mode="determinate", value=0)
         elif kind == "tool_progress":
             _, label, done, total = event
             mb = done / 1_048_576
@@ -1247,7 +1354,7 @@ class App:
             _, callback, error = event
             callback(error)
         elif kind == "download_done":
-            _, done, failed = event
+            _, done, failed, stopped = event
             # Free the buttons first, so nothing below can leave them stuck.
             self.failed = failed
             self.item_prefix = ""
@@ -1255,7 +1362,7 @@ class App:
             self._set_busy(False)
             for f in done:
                 self._log(f"Saved {f}")
-            msg = f"Finished: {len(done)} saved"
+            msg = f"{'Stopped' if stopped else 'Finished'}: {len(done)} saved"
             if failed:
                 msg += f", {len(failed)} failed (see log, or press Retry failed)"
             self.status_var.set(msg)
