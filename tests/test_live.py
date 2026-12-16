@@ -237,3 +237,41 @@ def test_stopped_recording_from_the_start_is_joined_and_named_ts(tmp_path):
 def test_live_settings_default_off():
     s = Settings()
     assert (s.live_from_start, s.live_wait, s.live_convert) == (False, False, False)
+
+
+def test_live_stream_rows_only_make_the_window_taller(tmp_path, monkeypatch):
+    """Ticking Live stream folds its rows out below the options: nothing
+    above moves and the window doesn't get wider, at any text size."""
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("CLIPCLAW_CONFIG_DIR", str(tmp_path))
+    from clipclaw import gui
+
+    for scaling in (1.333, 2.0):
+        try:
+            root = tk.Tk()
+        except tk.TclError:
+            pytest.skip("no display")
+        try:
+            root.tk.call("tk", "scaling", scaling)
+            app = gui.App(root)
+            above = [app.rotate_rb, app.pillar_rb, app.best_rb, app.mp4_rb, app.mp3_rb, app.m4a_rb]
+
+            def layout():
+                root.update()
+                return root.winfo_width(), [(w.winfo_rootx(), w.winfo_rooty()) for w in above]
+
+            width, places = layout()
+            height = app.main.winfo_reqheight()
+            app.live_var.set(True)
+            app._toggle_live()
+            assert layout() == (width, places)
+            # The window itself may not be resized yet on a CI desktop, so
+            # check what the window asks for.
+            assert app.main.winfo_reqheight() > height
+            for label in (app.live_hint, app.live_note):
+                assert label.winfo_reqwidth() <= app.opt_box.winfo_width()
+            app.live_var.set(False)
+            app._toggle_live()
+            assert layout() == (width, places)
+        finally:
+            root.destroy()

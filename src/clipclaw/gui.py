@@ -285,90 +285,102 @@ class App:
 
         # Live streams. The tick box is off every time the app opens, like
         # "Only part of the video"; its choices below are remembered. They
-        # fold out only while it's ticked.
-        live_box = ttk.Frame(opt_box)
-        live_box.grid(row=5, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        # fold out only while it's ticked. They sit in the same grid
+        # columns as the options above, and the two hints wrap to the
+        # width those options already take, so folding them out only
+        # makes the window taller: nothing above moves and it never gets
+        # wider.
         self.live_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(
-            live_box, text="Live stream", variable=self.live_var, command=self._toggle_live,
-        ).grid(row=0, column=0, sticky="w")
-        ttk.Label(
-            live_box, text="Records until the stream ends or you press Stop recording.", foreground=GREY,
-        ).grid(row=0, column=1, sticky="w", padx=(10, 0))
-        live_opts = ttk.Frame(live_box)
-        live_opts.grid(row=1, column=0, columnspan=2, sticky="w", padx=(22, 0))
+            opt_box, text="Live stream", variable=self.live_var, command=self._toggle_live,
+        ).grid(row=5, column=0, sticky="w", pady=(6, 0))
+        live_hint = ttk.Label(
+            opt_box, text="Records until it ends or you press Stop recording.", foreground=GREY,
+            wraplength=1,
+        )
+        live_hint.grid(row=5, column=1, columnspan=2, sticky="w", pady=(6, 0))
         self.live_start_var = tk.StringVar(value=LIVE_START if self.settings.live_from_start else LIVE_NOW)
         self.live_wait_var = tk.BooleanVar(value=self.settings.live_wait)
         self.live_convert_var = tk.BooleanVar(value=self.settings.live_convert)
-        ttk.Label(live_opts, text="Start recording:").grid(row=0, column=0, sticky="w", pady=(4, 0))
-        ttk.Radiobutton(
-            live_opts, text="From now", value=LIVE_NOW, variable=self.live_start_var,
+        start_label = ttk.Label(opt_box, text="Start recording:")
+        start_label.grid(row=6, column=0, sticky="w", padx=(22, 4), pady=(4, 0))
+        from_now = ttk.Radiobutton(
+            opt_box, text="From now", value=LIVE_NOW, variable=self.live_start_var,
             command=self._on_option_change,
-        ).grid(row=0, column=1, sticky="w", padx=(8, 0), pady=(4, 0))
-        ttk.Radiobutton(
-            live_opts, text="From the start", value=LIVE_START, variable=self.live_start_var,
+        )
+        from_now.grid(row=6, column=1, sticky="w", pady=(4, 0))
+        from_start = ttk.Radiobutton(
+            opt_box, text="From the start", value=LIVE_START, variable=self.live_start_var,
             command=self._on_option_change,
-        ).grid(row=0, column=2, sticky="w", padx=(10, 0), pady=(4, 0))
-        ttk.Checkbutton(
-            live_opts, text="Wait until it starts (checks every 30 seconds)",
+        )
+        from_start.grid(row=6, column=2, sticky="w", padx=(10, 0), pady=(4, 0))
+        wait_cb = ttk.Checkbutton(
+            opt_box, text="Wait until it starts (checks every 30 seconds)",
             variable=self.live_wait_var, command=self._on_option_change,
-        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
-        ttk.Checkbutton(
-            live_opts, text="Convert with ffmpeg when it ends", variable=self.live_convert_var,
+        )
+        wait_cb.grid(row=7, column=0, columnspan=3, sticky="w", padx=(22, 0), pady=(4, 0))
+        convert_cb = ttk.Checkbutton(
+            opt_box, text="Convert with ffmpeg when it ends", variable=self.live_convert_var,
             command=self._on_option_change,
-        ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(4, 0))
-        ttk.Label(
-            live_opts,
+        )
+        convert_cb.grid(row=8, column=0, columnspan=3, sticky="w", padx=(22, 0), pady=(4, 0))
+        live_note = ttk.Label(
+            opt_box,
             text="Saved as MPEG-TS (.ts), which plays even if the recording stops early. Converting "
             "follows the options above: a 1080p50 MP4, an MP3 or M4A, or else an MP4 with the "
             "streams copied as they are.",
             foreground=GREY,
-            wraplength=round(520 * scale),
-        ).grid(row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
-        self.live_opts = live_opts
-        live_opts.grid_remove()
+            wraplength=1,
+        )
+        live_note.grid(row=9, column=0, columnspan=3, sticky="w", padx=(22, 0), pady=(4, 0))
+        self.live_opts = [start_label, from_now, from_start, wait_cb, convert_cb, live_note]
+        for w in self.live_opts:
+            w.grid_remove()
+        self.live_hint, self.live_note = live_hint, live_note
+        self._wrap_live_hints(opt_box)
+        opt_box.bind("<Configure>", lambda e: self._wrap_live_hints(opt_box), add="+")
 
         # Everything below here is tucked away until "Advanced options"
         # is opened, so the window starts small.
         adv_bar = ttk.Frame(opt_box)
-        adv_bar.grid(row=6, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        adv_bar.grid(row=10, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self.adv_btn = ttk.Button(adv_bar, command=self._toggle_advanced, width=24)
         self.adv_btn.pack(side="left")
         self.adv_summary = ttk.Label(adv_bar, foreground="#666")
         self.adv_summary.pack(side="left", padx=(10, 0))
-        self.ADV_FIRST_ROW = 7
+        self.ADV_FIRST_ROW = 11
 
         # Audio language
-        ttk.Label(opt_box, text="Audio language:").grid(row=7, column=0, sticky="w", pady=(6, 0))
+        ttk.Label(opt_box, text="Audio language:").grid(row=11, column=0, sticky="w", pady=(6, 0))
         self.audio_lang_var = tk.StringVar()
         self.audio_lang_box = ttk.Combobox(
             opt_box, textvariable=self.audio_lang_var, state="readonly", width=30, height=16,
         )
-        self.audio_lang_box.grid(row=7, column=1, sticky="w", pady=(6, 0))
+        self.audio_lang_box.grid(row=11, column=1, sticky="w", pady=(6, 0))
         self.audio_lang_box.bind("<<ComboboxSelected>>", lambda e: self._on_option_change())
         self.lookup_btn = ttk.Button(
             opt_box, text="Find this video's languages", command=self.find_languages, state="disabled",
         )
-        self.lookup_btn.grid(row=7, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
+        self.lookup_btn.grid(row=11, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
 
         # Burned-in subtitles
         self.burn_var = tk.BooleanVar(value=self.settings.burn_subs)
         self.burn_cb = ttk.Checkbutton(
             opt_box, text="Burn in subtitles:", variable=self.burn_var, command=self._on_option_change,
         )
-        self.burn_cb.grid(row=8, column=0, sticky="w", pady=(6, 0))
+        self.burn_cb.grid(row=12, column=0, sticky="w", pady=(6, 0))
         self.subs_lang_var = tk.StringVar()
         self.subs_lang_box = ttk.Combobox(
             opt_box, textvariable=self.subs_lang_var, state="readonly", width=30, height=16,
         )
-        self.subs_lang_box.grid(row=8, column=1, sticky="w", pady=(6, 0))
+        self.subs_lang_box.grid(row=12, column=1, sticky="w", pady=(6, 0))
         self.subs_lang_box.bind("<<ComboboxSelected>>", lambda e: self._on_option_change())
         self.subs_auto_var = tk.BooleanVar(value=self.settings.subs_auto)
         self.subs_auto_cb = ttk.Checkbutton(
             opt_box, text="Use auto-generated captions if needed", variable=self.subs_auto_var,
             command=self._on_option_change,
         )
-        self.subs_auto_cb.grid(row=8, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
+        self.subs_auto_cb.grid(row=12, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
         self.audio_choices: Dict[str, str] = {}
         self.subs_choices: Dict[str, str] = {}
         self._fill_languages(None)
@@ -378,7 +390,7 @@ class App:
             text="Download whole playlists and channels",
             variable=self.playlists_var,
             command=self._on_option_change,
-        ).grid(row=9, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ).grid(row=13, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
         # Off every time the app opens, like "Only part of the video". The
         # browser picked last time is remembered.
@@ -386,7 +398,7 @@ class App:
         ttk.Checkbutton(
             opt_box, text="Use cookies from:", variable=self.cookies_on_var,
             command=self._apply_option_states,
-        ).grid(row=10, column=0, sticky="w", pady=(6, 0))
+        ).grid(row=14, column=0, sticky="w", pady=(6, 0))
         browsers = [b for b in COOKIE_BROWSERS if b != "safari" or paths.system() == "macos"]
         self.cookie_names = {b.capitalize(): b for b in browsers}
         current = self.settings.cookies_browser
@@ -395,7 +407,7 @@ class App:
             opt_box, textvariable=self.cookies_var, state="readonly", width=30,
             values=list(self.cookie_names),
         )
-        self.cookies_box.grid(row=10, column=1, sticky="w", pady=(6, 0))
+        self.cookies_box.grid(row=14, column=1, sticky="w", pady=(6, 0))
         self.cookies_box.bind("<<ComboboxSelected>>", lambda e: self._on_option_change())
         ttk.Label(
             opt_box,
@@ -403,10 +415,10 @@ class App:
             "first. Firefox works best.",
             foreground="#666",
             wraplength=340,
-        ).grid(row=10, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
+        ).grid(row=14, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
 
         section = ttk.Frame(opt_box)
-        section.grid(row=11, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        section.grid(row=15, column=0, columnspan=3, sticky="w", pady=(8, 0))
         # Off every time the app opens, so a clip setting from last time
         # never cuts a download short by surprise.
         self.section_var = tk.BooleanVar(value=False)
@@ -489,13 +501,47 @@ class App:
         show = self.live_var.get()
 
         def change() -> None:
-            if show:
-                self.live_opts.grid()
-            else:
-                self.live_opts.grid_remove()
+            for w in self.live_opts:
+                if show:
+                    w.grid()
+                else:
+                    w.grid_remove()
 
         self._resize_around(change, show, True)
         self._apply_option_states()
+
+    def _wrap_live_hints(self, box) -> None:
+        """Wrap the two live stream hints to the width the other options
+        already take, so the live stream rows never widen the Options box
+        or move the columns above them. The widths are worked out from the
+        other widgets only: measuring the grid itself would count the
+        hints too, and they could then never shrink back."""
+        live = {self.live_hint, self.live_note, *self.live_opts}
+        cols = [0, 0, 0]
+        spans = []
+        for w in box.grid_slaves():
+            if w in live:
+                continue
+            info = w.grid_info()
+            col, span = int(info["column"]), int(info["columnspan"])
+            pad = info["padx"]
+            pad = pad if isinstance(pad, (tuple, list)) else str(pad).split()
+            padx = [int(float(str(v))) for v in pad] or [0]
+            need = w.winfo_reqwidth() + padx[0] + padx[-1]
+            if span == 1 and col < 3:
+                cols[col] = max(cols[col], need)
+            else:
+                spans.append((col, span, need))
+        for col, span, need in spans:
+            short = need - sum(cols[col:col + span])
+            if short > 0:
+                cols[min(col + span, 3) - 1] += short
+        # A few pixels spare: a label can be a little wider than its
+        # wraplength.
+        for label, width in ((self.live_hint, cols[1] + cols[2] - 6), (self.live_note, sum(cols) - 22 - 6)):
+            width = max(width, 120)
+            if int(float(str(label.cget("wraplength")))) != width:
+                label.configure(wraplength=width)
 
     def _toggle_tools(self) -> None:
         self._show_tools_box(not self.tools_shown)
