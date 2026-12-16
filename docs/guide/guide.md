@@ -32,12 +32,14 @@ Each file is named after the video's title, followed by the site's video ID in s
 | Convert to 1080p50 | `My video [abc123] [1080p50].mp4` |
 | Convert and burn in English subtitles | `My video [abc123] [1080p50] [en subs].mp4` |
 | Only part of the video, 1:00 to 2:30 | `My video [abc123] [1m00s-2m30s].mp4` |
+| Live stream | `My stream 2026-12-16 21_04 [abc123].ts` |
+| Live stream, converted when it ends | `My stream 2026-12-16 21_04 [abc123] [1080p50].mp4` |
 
-While a download runs, ClipClaw works in a hidden folder named `.clipclaw-...` inside your Save to folder. It deletes that folder when it's done, or when you cancel or close the app.
+While a download runs, ClipClaw works in a hidden folder named `.clipclaw-...` inside your Save to folder. It deletes that folder when it's done, or when you cancel or close the app. A live stream is the exception: it's recorded straight into the Save to folder, so you never lose it (see Live stream below).
 
 ### Your settings are saved
 
-ClipClaw saves your options every time you change one, and they come back next time you open it. Two options are the exception. **Use cookies from** and **Only part of the video** are always off when the app opens, so a setting from last time never changes a download by surprise. ClipClaw does remember which browser you picked for cookies, and whether you left the tools list and the advanced options open.
+ClipClaw saves your options every time you change one, and they come back next time you open it. Three options are the exception. **Live stream**, **Use cookies from** and **Only part of the video** are always off when the app opens, so a setting from last time never changes a download by surprise. ClipClaw does remember the choices under Live stream, which browser you picked for cookies, and whether you left the tools list and the advanced options open.
 
 ## Every option, one by one
 
@@ -89,6 +91,33 @@ Tick **Audio only** to save just the sound. Conversion, subtitles and the qualit
 - **M4A (AAC)** keeps the site's own AAC audio exactly as it is when there is one, so nothing is re-encoded and the quality stays the same as the source.
 
 ![Audio only ticked with M4A selected; conversion and quality options are grey](screenshots/audio-only.png)
+
+### Live stream
+
+Tick **Live stream** to record a stream that's live now, or one that's about to start. Three more choices fold out under it. Untick it and they fold away again. The box is off every time you open the app, but the choices under it are remembered.
+
+![Live stream ticked, with its choices folded out](screenshots/live-stream.png)
+
+**Start recording:**
+
+- **From now** (the default) records from the moment you press Download.
+- **From the start** records from the moment the stream began, even if it started an hour ago. This works on YouTube. On Twitch it only works if the streamer saves past broadcasts; if they don't, the log says so and the recording starts from now. On other sites it always starts from now.
+
+**Wait until it starts (checks every 30 seconds)** is for a stream or premiere that hasn't started yet. ClipClaw checks the link every 30 seconds and starts recording as soon as it goes live. The status line counts down to the next check. On Twitch, paste the channel link, like `twitch.tv/name`. Without this box, a stream that hasn't started fails straight away.
+
+**Convert with ffmpeg when it ends** turns the recording into a friendlier file once it's finished. It follows the options above it:
+
+| Your options | You get |
+|---|---|
+| **Convert to 1080p50** ticked | A 1080p50 MP4, the same as any other download |
+| **Audio only** ticked | An MP3 or M4A |
+| Neither | An MP4 with the video and audio copied as they are, which takes a minute or two even for a long stream |
+
+The recording is deleted once the converted file is saved. If the conversion fails, or you press Cancel while it runs, you keep the recording.
+
+Leave the box unticked to keep the recording as it is. ClipClaw always records live streams as MPEG-TS (`.ts`). A `.ts` file plays even when the recording stops early, so you can open it in VLC while it's still recording, and a dropped connection never leaves you with a broken file. Some editing programs don't open `.ts` files, so tick the box if you'll edit the video.
+
+A recording runs until the stream ends or you press **Stop recording** (see below). **Only part of the video** and **Burn in subtitles** turn grey while Live stream is ticked, because they don't work on a stream that's still going.
 
 ### Show advanced options
 
@@ -180,6 +209,8 @@ You'll see these steps, depending on your options:
 | Reading link 1 of 3... | Playlists are on and ClipClaw is listing the videos in each link. |
 | Downloading | yt-dlp is downloading the video and audio. The line also shows the speed. |
 | Cutting the clip | Only part of the video is on and the clip is being cut and re-encoded. |
+| Waiting for the stream to start. Next check in 00:00:21 | Live stream and Wait until it starts are ticked, and the stream hasn't started yet. |
+| Recording  12:34  85.2 MB | A live stream is recording: how long so far and how big the file is. The bar moves back and forth, because nobody knows when the stream will end. |
 | Converting to 1080p50 | ffmpeg is converting the video. |
 | Burning in subtitles | Conversion is off and the subtitles are being drawn into the picture. |
 | Finished: 3 saved | Every link worked. |
@@ -208,6 +239,14 @@ Tick this box under the log to see yt-dlp's original lines instead of the plain 
 **Cancel** lights up while a download is running. Press it to stop the current download and skip the rest of the batch. The status line says "Cancelling..." while yt-dlp and ffmpeg stop, then the log says "Cancelled." ClipClaw deletes its unfinished temporary files.
 
 Closing the window mid-download does the same thing. ClipClaw waits up to 10 seconds for the download to stop and clean up before it closes.
+
+### Stop recording
+
+While a live stream records, or waits to start, the Cancel button says **Stop recording**. Press it to end the recording and keep everything recorded so far. If **Convert with ffmpeg when it ends** is ticked, the conversion starts next, and the button goes back to Cancel. Any other links in the box are skipped.
+
+If you close the window or press Cancel during the conversion instead, the recording is still kept, and the log says where it is. A recording that stops because the connection dropped is kept too.
+
+![Recording a live stream: the button says Stop recording and the status line shows the time and size so far (example data)](screenshots/recording.png)
 
 ### Retry failed
 
@@ -365,6 +404,10 @@ Every tool comes from its official release page over HTTPS and is checked agains
 **Smooth camera pans look a little jumpy.** The video was filmed at 30 or 60 fps and had to be changed to 50. Untick **Convert to 1080p50** to keep the original frame rate.
 
 **Cutting a clip takes ages.** The clip is re-encoded so the cut is exact. On an older computer without a usable graphics card encoder, a long or 4K clip can take longer than the clip itself. The status line shows "Cutting the clip" with the time left.
+
+**Does Live stream work on Twitch?** Yes. Paste the channel link, like `twitch.tv/name`. **Wait until it starts** works there: ClipClaw checks every 30 seconds while the channel is offline. **From the start** only works if the streamer saves past broadcasts. Twitch can put ads in the stream, and those end up in the recording.
+
+**My live recording is a .ts file.** That's how ClipClaw records every live stream, so a recording cut short still plays. VLC and most players open it. To get an MP4, tick **Convert with ffmpeg when it ends** before you start.
 
 **Which sites work?** Every site yt-dlp supports. ClipClaw also adds support for News Corp Australia sites such as news.com.au, the Herald Sun, The Daily Telegraph and NT News. Paywalled videos still need a subscription and **Use cookies from**.
 

@@ -75,6 +75,9 @@ def main() -> None:
 URL = "https://www.youtube.com/watch?v=Xq3vT9bLm2A"
 URLS = [URL, "https://www.youtube.com/watch?v=Pm7eL2wQx0c", "https://vimeo.com/824519306"]
 DOWNLOADS = "/home/you/Downloads"
+LIVE_ID = "Lv9sKy2Ncam"
+LIVE_URL = f"https://www.youtube.com/watch?v={LIVE_ID}"
+LIVE_DATE = "2026-12-16 21_04"
 VERSIONS = {
     "yt-dlp": "2026.12.12",
     "ffmpeg": "N-129999-g28c10b376f-20261215",
@@ -233,6 +236,13 @@ class Shots:
         self.links(app, [URL])
         self.save(name, self.root)
 
+    def shot_live_stream(self, name):
+        self.root, app = self.window(live_wait=True)
+        self.links(app, [LIVE_URL])
+        app.live_var.set(True)
+        app._toggle_live()
+        self.save(name, self.root)
+
     def shot_advanced_open(self, name):
         self.root, app = self.window(show_advanced=True)
         self.links(app, [URL])
@@ -317,6 +327,21 @@ class Shots:
         ], "Converting to 1080p50  ETA 0:12", 64.0)
         self.save(name, self.root)
 
+    def shot_recording(self, name):
+        self.root, app = self.window(live_convert=True)
+        app.live_var.set(True)
+        app._toggle_live()
+        self._busy(app, [
+            f"Recording {LIVE_URL}",
+            f"[youtube] Extracting URL: {LIVE_URL}",
+            f"[youtube] {LIVE_ID}: Downloading webpage",
+            f"[info] {LIVE_ID}: Downloading 1 format(s): 301",
+            f"[download] Destination: {DOWNLOADS}/Night sky live cam {LIVE_DATE} [{LIVE_ID}].mp4",
+        ], "Recording  12:34  85.2 MB", None, prefix="")
+        self.links(app, [LIVE_URL])
+        app._handle_event(("recording", True))
+        self.save(name, self.root)
+
     def shot_raw_log(self, name):
         self.root, app = self.window()
         self._downloading(app)
@@ -336,7 +361,7 @@ class Shots:
             app._log(line)
         done = [Path(DOWNLOADS) / "Big Buck Bunny [Xq3vT9bLm2A] [1080p50].mp4",
                 Path(DOWNLOADS) / "Sintel trailer [824519306] [1080p50].mp4"]
-        app._handle_event(("download_done", done, [(URLS[1], False)]))
+        app._handle_event(("download_done", done, [(URLS[1], False)], False))
         self.save(name, self.root)
 
     def shot_feedback(self, name):

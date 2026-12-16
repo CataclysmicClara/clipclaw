@@ -1,8 +1,10 @@
 """Run yt-dlp, then optionally convert the result to 1080p50 and burn in
-subtitles with ffmpeg."""
+subtitles with ffmpeg. Live streams are recorded as MPEG-TS and can be
+converted once the recording ends."""
 
 from __future__ import annotations
 
+import glob
 import json
 import os
 import re
@@ -37,8 +39,23 @@ FORMAT_MP4 = "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b"
 # M4A so yt-dlp only has to remux it.
 FORMAT_AUDIO = "ba/b"
 FORMAT_AUDIO_M4A = "ba[ext=m4a]/ba/b"
+# Live streams skip AV1 when there's another choice: yt-dlp saves AV1 live
+# streams (Twitch offers them) as MP4 instead of MPEG-TS, and an MP4
+# whose recording is cut off doesn't play. Unknown codecs are allowed.
+NO_AV1 = "[vcodec!^=?av01]"
 
 TARGET_W, TARGET_H, TARGET_FPS = 1920, 1080, 50
+
+# Live streams: with "Wait until it starts", yt-dlp checks this often
+# (seconds) whether a scheduled stream has begun.
+LIVE_WAIT_SECONDS = 30
+# yt-dlp's countdown while it waits, and the line it writes for each file
+# it starts. Recordings are found by the second, however they end.
+WAIT_COUNTDOWN_RE = re.compile(r"\[wait\] Remaining time until next attempt: *(?P<t>[\d:]+)")
+DESTINATION_RE = re.compile(r"\[download\] Destination: (?P<p>.+)$")
+# The format part yt-dlp adds to each stream's file before joining them,
+# as in "Title [id].f299.mp4". Only after our "[id]", so a title is never cut.
+FORMAT_TAG_RE = re.compile(r"(?<=\])\.f[\w-]+$")
 
 PLUGIN_DIR = Path(__file__).with_name("ytdlp_plugins")
 
@@ -271,6 +288,7 @@ class FfmpegProgress:
     def __init__(self) -> None:
         self.seconds = 0.0
         self.speed: Optional[float] = None
+        self.size = 0  # bytes written so far
 
     def feed(self, line: str) -> bool:
         """Take one line. True if it was a progress line (not for the log)."""
@@ -281,6 +299,8 @@ class FfmpegProgress:
         if key in ("out_time_us", "out_time_ms") and value.isdigit():
             # Both are in microseconds, despite the name.
             self.seconds = int(value) / 1_000_000
+        elif key == "total_size" and value.isdigit():
+            self.size = int(value)
         elif key == "speed":
             try:
                 self.speed = float(value.rstrip("x"))
@@ -305,6 +325,38 @@ def _mmss(seconds: float) -> str:
     return f"{h}:{m:02d}:{sec:02d}" if h else f"{m}:{sec:02d}"
 
 
+def _size(n: float) -> str:
+    """1536 -> "1.5 KB", for the recording status."""
+    for unit in ("bytes", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "bytes" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} GB"
+
+
+def recording_status(seconds: Optional[float], size: Optional[float]) -> str:
+    """"Recording  12:34  85.2 MB", leaving out what isn't known."""
+    parts = ["Recording"]
+    if seconds is not None:
+        parts.append(_mmss(seconds))
+    if size:
+        parts.append(_size(size))
+    return "  ".join(parts)
+
+
+def no_av1(fmt: str) -> str:
+    """fmt with AV1 video ruled out first, and fmt as it was as the
+    fallback. "bv*+ba/b" -> "bv*[vcodec!^=?av01]+ba/b[vcodec!^=?av01]/bv*+ba/b"."""
+    alts = []
+    for alt in fmt.split("/"):
+        parts = []
+        for part in alt.split("+"):
+            m = re.match(r"(bv\*?|b)(?![a-z])", part)
+            parts.append(part[: m.end()] + NO_AV1 + part[m.end():] if m else part)
+        alts.append("+".join(parts))
+    return "/".join(alts + fmt.split("/"))
+
+
 def build_ytdlp_command(
     tools: Tools,
     url: str,
@@ -315,7 +367,12 @@ def build_ytdlp_command(
     whole_playlist: bool = False,
     cut_encoder: Optional["Encoder"] = None,
     subs_dir: Optional[Path] = None,
+    live: bool = False,
 ) -> List[str]:
+    """live: record a live stream (see the "Live streams" part of the
+    README). Sections and subtitles don't apply then."""
+    if live:
+        section, subs_dir = None, None
     template = OUTPUT_TEMPLATE
     ffmpeg_args = "-hide_banner -loglevel error -nostats -progress pipe:1"
     if section and cut_encoder:
@@ -340,7 +397,9 @@ def build_ytdlp_command(
         "--downloader-args",
         f"ffmpeg:{ffmpeg_args}",
         "--progress-template",
-        f"download:{PROGRESS_PREFIX} %(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
+        # The last two are for live streams, which have no percentage.
+        f"download:{PROGRESS_PREFIX} %(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s"
+        "|%(progress.downloaded_bytes)s|%(progress.elapsed)s",
         "--print-to-file",
         "after_move:filepath",
         str(paths_file),
@@ -354,7 +413,27 @@ def build_ytdlp_command(
     def fmt(formats: str) -> str:
         return subtitles.audio_format(formats, lang)
 
-    if settings.audio_only:
+    if live:
+        # Always MPEG-TS: a TS file plays even when the recording stops
+        # early or the connection drops. No fixups, remuxing or audio
+        # extraction by yt-dlp: they would turn it into an MP4 (or MP3)
+        # once it ends. ClipClaw converts it afterwards, if asked.
+        cmd += ["--hls-use-mpegts", "--fixup", "never"]
+        if settings.live_from_start:
+            cmd += ["--live-from-start"]
+        if settings.live_wait:
+            # MIN-MAX the same, so it checks every 30 seconds even when
+            # the site says the stream starts hours from now.
+            cmd += ["--wait-for-video", f"{LIVE_WAIT_SECONDS}-{LIVE_WAIT_SECONDS}"]
+        if settings.audio_only:
+            cmd += ["-f", fmt(FORMAT_AUDIO_M4A if settings.audio_format == AUDIO_M4A else FORMAT_AUDIO)]
+        elif settings.convert_1080p50:
+            cmd += ["-f", no_av1(fmt(FORMAT_CONVERT)), "-S", SORT_CONVERT, "--merge-output-format", "mkv"]
+        elif settings.quality == QUALITY_MP4:
+            cmd += ["-f", no_av1(fmt(FORMAT_MP4)), "--merge-output-format", "mp4"]
+        else:
+            cmd += ["-f", no_av1(fmt(FORMAT_BEST))]
+    elif settings.audio_only:
         if settings.audio_format == AUDIO_M4A:
             cmd += ["-f", fmt(FORMAT_AUDIO_M4A), "-x", "--audio-format", "m4a"]
         else:
@@ -720,6 +799,81 @@ def build_burn_command(
     return cmd
 
 
+@dataclass
+class Container:
+    """What ffprobe says about a file, for live recordings."""
+
+    format_name: str  # "mpegts", "mov,mp4,m4a,3gp,3g2,mj2", "matroska,webm"...
+    duration: float  # 0 if unknown
+    has_video: bool
+    has_audio: bool
+
+    @property
+    def mpegts(self) -> bool:
+        return "mpegts" in self.format_name.split(",")
+
+
+def probe_container(ffprobe: Path, path: Path) -> Optional[Container]:
+    """None if ffprobe can't read the file at all."""
+    try:
+        result = subprocess.run(
+            [str(ffprobe), "-v", "error", "-show_entries", "stream=codec_type:format=format_name,duration",
+             "-of", "json", str(path)],
+            capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+            timeout=120, creationflags=_no_window(), check=False,
+        )
+        data = json.loads(result.stdout or "{}")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if result.returncode != 0 or not isinstance(data, dict):
+        return None
+    fmt = data.get("format") if isinstance(data.get("format"), dict) else {}
+    kinds = {s.get("codec_type") for s in data.get("streams") or [] if isinstance(s, dict)}
+    try:
+        duration = float(fmt.get("duration") or 0)
+    except (TypeError, ValueError):
+        duration = 0.0
+    return Container(str(fmt.get("format_name") or ""), duration, "video" in kinds, "audio" in kinds)
+
+
+def build_remux_command(ffmpeg: Path, src: Path, dst: Path) -> List[str]:
+    """Copy src's video and audio into an MP4 without re-encoding. The MP4
+    muxer fixes up TS's AAC audio by itself."""
+    return [
+        str(ffmpeg), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+        "-i", str(src), "-map", "0:v?", "-map", "0:a?", "-c", "copy",
+        "-map_metadata", "0", "-movflags", "+faststart",
+        "-progress", "pipe:1", "-nostats", str(dst),
+    ]
+
+
+def build_audio_command(ffmpeg: Path, src: Path, dst: Path, copy: bool = False) -> List[str]:
+    """The first audio track of src as an MP3 (highest VBR quality) or
+    M4A. copy keeps the audio as it is, for AAC into M4A."""
+    if dst.suffix.lower() == ".mp3":
+        codec = ["-c:a", "libmp3lame", "-q:a", "0"]
+    elif copy:
+        codec = ["-c:a", "copy"]
+    else:
+        codec = ["-c:a", "aac", "-b:a", "192k"]
+    return [
+        str(ffmpeg), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+        "-i", str(src), "-map", "0:a:0", "-vn", *codec, "-map_metadata", "0",
+        "-progress", "pipe:1", "-nostats", str(dst),
+    ]
+
+
+def build_join_command(ffmpeg: Path, parts: List[Path], dst: Path) -> List[str]:
+    """Join the separate video and audio files of a recording from the
+    start that was stopped before yt-dlp could join them."""
+    cmd = [str(ffmpeg), "-hide_banner", "-loglevel", "error", "-nostdin", "-y"]
+    for p in parts:
+        cmd += ["-i", str(p)]
+    for i in range(len(parts)):
+        cmd += ["-map", str(i)]
+    return cmd + ["-c", "copy", "-progress", "pipe:1", "-nostats", str(dst)]
+
+
 def _subs_tag(subs_lang: Optional[str]) -> str:
     return f" [{subs_lang} subs]" if subs_lang else ""
 
@@ -789,20 +943,61 @@ class Job:
     """Downloads one URL. Call run() from a worker thread."""
 
     def __init__(
-        self, tools: Tools, settings: Settings, log: Log, progress: Progress, section: Optional[Section] = None
+        self,
+        tools: Tools,
+        settings: Settings,
+        log: Log,
+        progress: Progress,
+        section: Optional[Section] = None,
+        live: bool = False,
+        recording: Optional[Callable[[bool], None]] = None,
     ):
+        """live: record live streams (see _run_live). recording is called
+        with True when a recording (or the wait for one) starts and False
+        when it ends, so the window can offer Stop recording."""
         self.tools = tools
         self.settings = settings
-        self.section = section
+        self.section = None if live else section
+        self.live = live
         self.log = log
         self.progress = progress
+        self._on_recording = recording or (lambda on: None)
         self._proc: Optional[subprocess.Popen] = None
         self._lock = threading.Lock()
         self._cancel = threading.Event()
+        self._stop = threading.Event()
+        self._recording = False
 
     @property
     def cancelled(self) -> bool:
         return self._cancel.is_set()
+
+    @property
+    def stopped(self) -> bool:
+        """True after Stop recording."""
+        return self._stop.is_set()
+
+    @property
+    def recording(self) -> bool:
+        with self._lock:
+            return self._recording
+
+    def stop_recording(self) -> None:
+        """End the live recording that's running and keep what it has so far.
+
+        The processes are stopped as Cancel stops them. ffmpeg writes
+        MPEG-TS, which plays even when it's cut off, and _record picks the
+        file up from where yt-dlp was writing it. Unlike cancel(), the
+        recording is still converted afterwards when that's ticked.
+        Safe to call from any thread.
+        """
+        with self._lock:
+            if not self._recording:
+                return
+            self._stop.set()
+            proc = self._proc
+        if proc:
+            _kill_tree(proc)
 
     def cancel(self) -> None:
         """Stop the running download or conversion, and any that would start.
@@ -890,10 +1085,12 @@ class Job:
         return [(e, False) for e in entries]
 
     def run(self, url: str, whole_playlist: bool = False) -> List[Path]:
-        if self._cancel.is_set():
+        if self._cancel.is_set() or self._stop.is_set():
             raise Cancelled()
         out_dir = Path(self.settings.output_dir).expanduser()
         out_dir.mkdir(parents=True, exist_ok=True)
+        if self.live:
+            return self._run_live(url, out_dir)
         # ignore_cleanup_errors: on Windows a file can stay locked for a
         # moment after its process is killed. A leftover temp folder is
         # better than turning a Cancel into a failure.
@@ -937,6 +1134,243 @@ class Job:
                 os.replace(part, dst)
                 results.append(dst)
             return results
+
+    # ------------------------------------------------------------ live
+
+    def _run_live(self, url: str, out_dir: Path) -> List[Path]:
+        """Record a live stream into out_dir as MPEG-TS, then convert it
+        if "Convert with ffmpeg when it ends" is ticked.
+
+        The recording goes straight into the Save to folder, not the temp
+        folder, so it's never lost: not when you stop it, not when the
+        connection drops and not when ClipClaw closes. The temp folder
+        only holds conversions until they're done.
+        """
+        with tempfile.TemporaryDirectory(
+            prefix=".clipclaw-", dir=out_dir, ignore_cleanup_errors=True
+        ) as tmp:
+            tmpdir = Path(tmp)
+            recorded = self._record(url, out_dir, tmpdir / "files.txt")
+            self._check_audio_language(tmpdir / "files.txt")
+            if not self.settings.live_convert:
+                return recorded
+            results = []
+            for i, src in enumerate(recorded):
+                try:
+                    results.append(self._convert_recording(src, tmpdir, i))
+                except Cancelled:
+                    for f in recorded[i:]:
+                        self.log(f"Kept the recording: {f}")
+                    raise
+                except Exception as exc:
+                    # Never fail the link: Retry failed would record the
+                    # stream again instead of converting what's here.
+                    self.log(f"Couldn't convert the recording ({exc}). It's kept as {src.name}.")
+                    results.append(src)
+            return results
+
+    def _set_recording(self, on: bool) -> None:
+        with self._lock:
+            self._recording = on
+        self._on_recording(on)
+
+    def _record(self, url: str, out_dir: Path, paths_file: Path) -> List[Path]:
+        cmd = build_ytdlp_command(self.tools, url, self.settings, out_dir, paths_file, live=True)
+        self.log(f"Recording {url}")
+        if self.settings.live_wait:
+            self.log(f"If the stream hasn't started, ClipClaw checks again every {LIVE_WAIT_SECONDS} seconds.")
+        self._set_recording(True)
+        destinations: List[Path] = []
+        last_error = ""
+        try:
+            proc = self._popen(cmd)
+            state = FfmpegProgress()
+            # While waiting for a stream, yt-dlp looks the link up again
+            # every 30 seconds. Hold those lines back, and drop them when
+            # the stream still hasn't started, so hours of waiting don't
+            # fill the log with the same few lines.
+            held: List[str] = []
+            waiting = False
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                if self._cancel.is_set():
+                    break
+                line = line.rstrip()
+                m = WAIT_COUNTDOWN_RE.match(line)
+                if m:
+                    self.progress(f"Waiting for the stream to start. Next check in {m['t']}", None)
+                    continue
+                if line.startswith("[wait] "):
+                    if line.startswith("[wait] Waiting for") and not waiting:
+                        waiting = True
+                        self.log("The stream hasn't started yet. Waiting for it.")
+                    held = []
+                    continue
+                if state.feed(line):
+                    if line.startswith("progress="):
+                        self.progress(recording_status(state.seconds, state.size), None)
+                    continue
+                if line.startswith(PROGRESS_PREFIX):
+                    fields = line[len(PROGRESS_PREFIX):].strip().split("|")
+                    fields += [""] * (5 - len(fields))
+                    try:
+                        pct = float(fields[0].strip().rstrip("%"))
+                    except ValueError:
+                        pct = None
+                    if pct is not None:  # not live after all: a normal download
+                        self.progress(f"Downloading  {fields[1].strip()}  ETA {fields[2].strip()}", pct)
+                        continue
+
+                    def number(text: str) -> Optional[float]:
+                        try:
+                            return float(text)
+                        except ValueError:
+                            return None
+
+                    self.progress(recording_status(number(fields[4]), number(fields[3])), None)
+                    continue
+                d = DESTINATION_RE.match(line)
+                if d:
+                    destinations.append(Path(d["p"].strip()))
+                if line.startswith("ERROR:"):
+                    last_error = line
+                if "Writing '%(" in line or not line:
+                    continue
+                if waiting and not (d or line.startswith("ERROR:")):
+                    held.append(line)
+                    continue
+                for h in held:
+                    self.log(h)
+                held = []
+                waiting = False
+                self.log(line)
+            self._finish(proc)
+        finally:
+            self._set_recording(False)
+
+        stopped, cancelled = self._stop.is_set(), self._cancel.is_set()
+        finished = proc.returncode == 0 and not (stopped or cancelled)
+        reported: List[Path] = []
+        if finished:
+            try:
+                reported = [Path(p) for p in paths_file.read_text(encoding="utf-8").splitlines() if p.strip()]
+            except OSError:
+                pass
+        files = self._collect_recording(destinations, reported, join=not cancelled)
+        if cancelled:
+            for f in files:
+                self.log(f"Kept the recording: {f}")
+            raise Cancelled()
+        if stopped:
+            self.log("Stopped recording." if files else "Stopped before anything was recorded.")
+        elif not files:
+            raise RuntimeError(last_error or f"yt-dlp exited with code {proc.returncode}")
+        elif not finished:
+            self.log(f"The recording ended early ({last_error or f'code {proc.returncode}'}). Kept what was recorded.")
+        return files
+
+    def _collect_recording(self, destinations: List[Path], reported: List[Path], join: bool = True) -> List[Path]:
+        """The files of a recording, however it ended, named for what they
+        hold: a recording that's MPEG-TS ends in .ts.
+
+        reported: the files yt-dlp says it finished. Without them (Stop
+        recording, a dropped connection), the files are found from the
+        "Destination:" lines, as yt-dlp's unfinished .part files.
+        join: join the separate video and audio of a recording from the
+        start, which yt-dlp only does once the stream ends.
+        """
+        files = [p for p in reported if p.is_file()]
+        if not files:
+            for dest in dict.fromkeys(destinations):  # once each, in order
+                part = dest.with_name(dest.name + ".part")
+                for candidate in (dest, part):
+                    if candidate.is_file() and candidate.stat().st_size > 0:
+                        files.append(candidate)
+                        break
+                # yt-dlp's notes for resuming a download, useless now.
+                for leftover in dest.parent.glob(glob.escape(dest.name) + ".part-Frag*"):
+                    leftover.unlink(missing_ok=True)
+                dest.with_name(dest.name + ".ytdl").unlink(missing_ok=True)
+        files = [self._name_by_content(f) for f in files]
+        if join and len(files) > 1 and all(FORMAT_TAG_RE.search(f.stem) for f in files):
+            files = self._join_parts(files)
+        return files
+
+    def _name_by_content(self, path: Path) -> Path:
+        """Rename "Title [id].mp4.part" or an MPEG-TS "Title [id].mp4" to
+        "Title [id].ts", and so on. Returns the new path."""
+        name = path.name[: -len(".part")] if path.name.endswith(".part") else path.name
+        stem, ext = os.path.splitext(name)
+        info = probe_container(self.tools.ffprobe, path)
+        if info and info.mpegts:
+            ext = ".ts"
+        target = path.with_name(stem + ext)
+        if target == path:
+            return path
+        target = unique_path(target)
+        os.replace(path, target)
+        return target
+
+    def _join_parts(self, parts: List[Path]) -> List[Path]:
+        """One MKV from the video and audio files of a stopped recording
+        from the start. If ffmpeg can't, they're kept as they are."""
+        stem = FORMAT_TAG_RE.sub("", parts[0].stem)
+        dst = unique_path(parts[0].with_name(stem + ".mkv"))
+        self.log(f"Joining the video and audio into {dst.name}")
+        try:
+            error = self._run_ffmpeg(build_join_command(self.tools.ffmpeg, parts, dst), dst, "Joining", 0.0)
+        except Cancelled:
+            return parts
+        if error:
+            self.log(f"Couldn't join the video and audio ({error}), so they're kept as separate files.")
+            return parts
+        for p in parts:
+            p.unlink(missing_ok=True)
+        return [dst]
+
+    def _convert_recording(self, src: Path, tmpdir: Path, index: int) -> Path:
+        """Convert one finished recording the way the main options say:
+        audio only, 1080p50, or otherwise its streams copied into an MP4.
+        The recording is deleted once the new file is in place."""
+        s = self.settings
+        out_dir = src.parent
+        info = probe_container(self.tools.ffprobe, src)
+        duration = info.duration if info else 0.0
+        if s.audio_only:
+            ext = ".m4a" if s.audio_format == AUDIO_M4A else ".mp3"
+            part = tmpdir / f"converting-{index}{ext}"
+            self.log(f"Saving the recording's audio as {ext[1:].upper()}.")
+            error = self._run_ffmpeg(
+                build_audio_command(self.tools.ffmpeg, src, part, copy=ext == ".m4a"), part,
+                "Converting", duration,
+            )
+            if error and ext == ".m4a":
+                # Not AAC: re-encode it.
+                error = self._run_ffmpeg(
+                    build_audio_command(self.tools.ffmpeg, src, part), part, "Converting", duration
+                )
+            if error:
+                raise RuntimeError("ffmpeg failed: " + error)
+            dst = unique_path(out_dir / (src.stem + ext))
+        elif s.convert_1080p50:
+            part = tmpdir / f"converting-{index}.mp4"
+            self._convert(src, part)
+            dst = unique_path(out_dir / converted_name(src))
+        else:
+            if src.suffix.lower() == ".mp4":
+                return src  # already an MP4
+            part = tmpdir / f"converting-{index}.mp4"
+            self.log("Copying the recording into an MP4, without re-encoding.")
+            error = self._run_ffmpeg(
+                build_remux_command(self.tools.ffmpeg, src, part), part, "Converting to MP4", duration
+            )
+            if error:
+                raise RuntimeError("ffmpeg failed: " + error)
+            dst = unique_path(out_dir / (src.stem + ".mp4"))
+        self.progress("Done", 100.0)
+        os.replace(part, dst)
+        src.unlink(missing_ok=True)
+        return dst
 
     def _check_audio_language(self, paths_file: Path) -> None:
         """Say so when a video has no audio in the language asked for."""
