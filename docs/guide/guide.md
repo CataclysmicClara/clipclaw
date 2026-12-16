@@ -121,7 +121,7 @@ A recording runs until the stream ends or you press **Stop recording** (see belo
 
 ### Show advanced options
 
-Press **Show advanced options** to open five more options. The window grows taller to fit them, and the button changes to **Hide advanced options**. Nothing above them moves and the window doesn't get wider, because the Options box always keeps room for them. Their boxes line up with the columns of the options above. ClipClaw remembers whether you left it open.
+Press **Show advanced options** to open five more options. The window grows taller to fit them, and the button changes to **Hide advanced options**. Nothing above them moves and the window doesn't get wider, because the Options box always keeps room for them. Their boxes start in line with the choices above. ClipClaw remembers whether you left it open.
 
 ![Advanced options open](screenshots/advanced-open.png)
 

@@ -76,11 +76,16 @@ def test_advanced_options_only_make_the_window_taller(window, scaling):
 
 @pytest.mark.parametrize("scaling", SCALINGS)
 def test_advanced_options_line_up_with_the_options_above(window, scaling):
+    """The second columns start in the same place. The third column above
+    stays as close as its own widgets allow: the wider advanced drop-downs
+    don't push it out."""
     root, app = window(scaling)
     app._show_advanced(True)
     root.update()
     assert app.audio_lang_box.winfo_rootx() == app.rotate_rb.winfo_rootx() == app.best_rb.winfo_rootx()
-    assert app.lookup_btn.winfo_rootx() == app.pillar_rb.winfo_rootx() == app.mp4_rb.winfo_rootx()
+    widest = max(w.winfo_reqwidth() for w in (app.rotate_rb, app.best_rb, app.mp3_rb))
+    assert app.pillar_rb.winfo_rootx() - app.rotate_rb.winfo_rootx() == widest + 10
+    assert app.pillar_rb.winfo_rootx() < app.lookup_btn.winfo_rootx()
 
 
 @pytest.mark.parametrize("scaling", SCALINGS)

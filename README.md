@@ -250,7 +250,7 @@ A section that folds out or away (**Show advanced options**, **Live stream**, **
 How the Options box keeps to that, in `App._fit_options` in `gui.py`:
 
 - Advanced options sits in its own frame (`adv_frame`) with its own grid columns, so its 30-character drop-downs can't widen the columns above.
-- Its first two columns and the two above are set to the same `minsize`, worked out from each side's own widgets whether the section is open or not. Everything lines up, open or closed.
+- Its first column and the first column above are set to the same `minsize`, worked out from each side's own widgets whether the section is open or not, so the second columns start in the same place. The third column above isn't matched to the advanced one: it stays as close as its own widgets allow, open or closed.
 - An empty frame (`adv_room`) that's never hidden is kept as wide as Advanced options, so the Options box has room for it while it's closed. Column 2 of the Options box takes any spare width, so the first two columns stay as narrow as their widgets.
 - The live stream hints and the "On: ..." summary get a `wraplength` from that width, so they wrap instead of widening the window.
 

@@ -554,21 +554,22 @@ class App:
         """Keep the Options box the same width and its columns in the same
         place whatever is folded out.
 
-        Advanced options has its own columns. Its first two columns and
-        the two above are made the same widths, so everything lines up
-        (both measured from their own widgets, hidden or not), and the
-        Options box always keeps room for the whole section, open or
-        closed. The live stream hints and the "On: ..." summary wrap to
+        Advanced options has its own columns. Its first column and the
+        first column above are made the same width, so the second
+        columns start in the same place (both measured from their own
+        widgets, hidden or not). The third column above stays as close
+        as its own widgets allow, even though the advanced drop-downs
+        are wider. The Options box always keeps room for the whole
+        section, open or closed. The live stream hints and the "On: ..." summary wrap to
         the width that's left, so they never widen the window either."""
         live = {self.live_hint, self.live_note, *self.live_opts}
         others = live | {self.adv_frame, self.adv_room, self.adv_summary.master}
         upper = self._grid_columns(box, others)
         lower = self._grid_columns(self.adv_frame, set())
-        least = (max(upper[0], lower[0]), max(upper[1], lower[1]), 0)
+        least = (max(upper[0], lower[0]), 0, 0)
         for grid in (box, self.adv_frame):
-            for col in (0, 1):
-                if _px(grid.grid_columnconfigure(col, "minsize")) != least[col]:
-                    grid.grid_columnconfigure(col, minsize=least[col])
+            if _px(grid.grid_columnconfigure(0, "minsize")) != least[0]:
+                grid.grid_columnconfigure(0, minsize=least[0])
         # Measures the section even while it's hidden.
         self.adv_frame.update_idletasks()
         room = self.adv_frame.winfo_reqwidth()
