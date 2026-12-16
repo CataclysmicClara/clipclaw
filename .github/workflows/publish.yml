@@ -27,13 +27,14 @@ jobs:
         # The tag (v1.2.3) decides the version on PyPI, so the code's
         # __version__ can't get out of step with the release.
         # Only plain vX.Y.Z tags: a typo would otherwise be published and
-        # offered to every user as an update.
+        # offered to every user as an update. A capital V is fine too:
+        # V0.2.8 once failed here and 0.2.8 never reached PyPI.
         run: |
-          if ! [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Release tag '$GITHUB_REF_NAME' isn't vX.Y.Z (for example v0.1.13). Nothing was published."
+          if ! [[ "$GITHUB_REF_NAME" =~ ^[vV][0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Release tag '$GITHUB_REF_NAME' isn't vX.Y.Z (for example v0.1.13). Nothing was published. Delete this release and its tag, then make a new release with a vX.Y.Z tag."
             exit 1
           fi
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${GITHUB_REF_NAME:1}"
           echo "Publishing version $VERSION"
           sed -i "s/^__version__ = .*/__version__ = \"$VERSION\"/" src/clipclaw/__init__.py
           grep __version__ src/clipclaw/__init__.py

@@ -419,6 +419,8 @@ Every tool comes from its official release page over HTTPS and is checked agains
 | macOS | `~/Library/Application Support/clipclaw` |
 | Linux | `~/.config/clipclaw` |
 
+**ClipClaw says it's the newest version, but I know a newer one is out.** ClipClaw only sees a new version once it's on PyPI, and that takes a few minutes after it's announced. Wait a little, then press **Check for updates**. If it still says the old version after half an hour, the release didn't reach PyPI. Tell whoever publishes ClipClaw, or check [pypi.org/project/clipclaw](https://pypi.org/project/clipclaw/) to see the newest version there.
+
 **Can I stop ClipClaw checking for its own updates?** Yes. Set the environment variable `CLIPCLAW_NO_SELF_UPDATE` to `1` before starting it. The Tools box then says "Update check turned off". The helper tools still update.
 
 ## Opening this guide

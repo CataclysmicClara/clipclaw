@@ -245,9 +245,12 @@ The script fills the window with example data, so it doesn't go online. The **Sc
 
 ### Releasing
 
-1. Create a GitHub release with a new tag like `v0.1.9`. The tag sets the version on PyPI.
+1. Create a GitHub release with a new tag like `v0.1.9`. The tag sets the version on PyPI. `V0.1.9` with a capital V works too. Anything else, such as `0.1.9` or `v0.1.9-beta`, fails the workflow and publishes nothing.
 2. The `Publish to PyPI` workflow builds and uploads it using PyPI trusted publishing.
-3. Optionally bump `__version__` in `src/clipclaw/__init__.py` to match, so local builds show the right number.
+3. Check the workflow went green on the Actions tab. If it failed, nothing reached PyPI and ClipClaw keeps saying the old version is the newest.
+4. Optionally bump `__version__` in `src/clipclaw/__init__.py` to match, so local builds show the right number.
+
+If a release failed because of its tag, re-running the workflow won't help, because it reads the same tag. Delete the release and its tag on GitHub, then create the release again with a correct tag.
 
 One-time setup: on pypi.org, go to Your account > Publishing and add a pending publisher with project `clipclaw`, your GitHub repo, workflow `publish.yml` and environment `pypi`.
 
