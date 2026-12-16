@@ -16,9 +16,10 @@ VERTICAL_PILLARBOX = "pillarbox"
 AUDIO_MP3 = "mp3"
 AUDIO_M4A = "m4a"
 
-# Browsers yt-dlp can read cookies from. "" means don't use cookies.
 # Live recording blocks: 1 minute to 12 hours.
 LIVE_SPLIT_MAX_MINUTES = 720
+
+# Browsers yt-dlp can read cookies from. "" means don't use cookies.
 COOKIE_BROWSERS = ("firefox", "chrome", "edge", "brave", "opera", "vivaldi", "chromium", "safari")
 
 
