@@ -126,6 +126,11 @@ jobs:
       - run: python -m pip install build twine
       - run: python -m build
       - run: python -m twine check dist/*
+      - name: Check the user guide is in the wheel
+        run: |
+          unzip -l dist/*.whl | tee /tmp/wheel.txt | grep -E "clipclaw/assets/guide/(guide.md|screenshots/)" | head
+          grep -q "clipclaw/assets/guide/guide.md" /tmp/wheel.txt
+          grep -q "clipclaw/assets/guide/screenshots/guide-window.png" /tmp/wheel.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist

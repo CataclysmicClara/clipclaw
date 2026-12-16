@@ -46,6 +46,8 @@ packages = ["src/clipclaw"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "install-clipclaw.bat" = "clipclaw/assets/install-clipclaw.bat"
+# The user guide and its pictures, for the Guide button.
+"docs/guide" = "clipclaw/assets/guide"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -34,6 +34,10 @@ The first launch downloads about 150 MB of tools, so give it a minute. Later lau
 2. Pick a folder to save to.
 3. Choose your options and press **Download**.
 
+Press **Guide** at the top right of the window for the full user guide, with a picture of every option. You can also read it here: [docs/guide/guide.md](docs/guide/guide.md).
+
+The list of tools and their versions is hidden behind **Show tools and versions**. While it's hidden, a red flag next to the button names any tool that's missing, and an amber flag names one that couldn't update or a newer ClipClaw.
+
 The status line under the buttons shows the progress of the current step with a time left: downloading, cutting a clip and converting. With several links it starts with `[3/12]`.
 
 The log box says in plain words what yt-dlp is doing, for example "Asking YouTube which formats it offers, posing as its Samsung TV app" instead of "Downloading tv samsung player API JSON". Warnings and errors always show as yt-dlp wrote them. Tick **Show yt-dlp's own messages** under the log to see the original lines. Bug reports always include the original lines, whichever view you have on.
@@ -176,7 +180,7 @@ ntfy turns a message over 4 KB into an attachment. If a line has `"attachment_fi
 
 ## Updating the app itself
 
-ClipClaw checks PyPI for a newer version of itself when it opens, and again when you press **Check for updates**, which checks the tools at the same time. The first line of the Tools box shows your version and whether a newer one is out. If there is one, you can choose **Update** or stay on your current version. On Windows, Update closes ClipClaw and runs the installer in a new window. That run only reinstalls ClipClaw with pipx: it skips the Python, pipx, PATH, tools and shortcut steps, because those are already set up and ClipClaw checks the tools itself when it opens. If it can't find pipx, it runs the full install instead. On macOS and Linux, it upgrades with pip and restarts the app. If you're offline, it skips the check without a message.
+ClipClaw checks PyPI for a newer version of itself when it opens, and again when you press **Check for updates**, which checks the tools at the same time. The first line of the Tools box (under **Show tools and versions**) shows your version and whether a newer one is out. If there is one, you can choose **Update** or stay on your current version. On Windows, Update closes ClipClaw and runs the installer in a new window. That run only reinstalls ClipClaw with pipx: it skips the Python, pipx, PATH, tools and shortcut steps, because those are already set up and ClipClaw checks the tools itself when it opens. If it can't find pipx, it runs the full install instead. On macOS and Linux, it upgrades with pip and restarts the app. If you're offline, it skips the check without a message.
 
 You can also update by hand. On Windows, run `install-clipclaw.bat` again. `pipx upgrade clipclaw` doesn't work for a copy the installer set up, because the installer pins the exact release file it downloaded. On macOS and Linux, if you installed with `pipx install clipclaw`, run `pipx upgrade clipclaw`.
 
@@ -187,6 +191,19 @@ pip install -e ".[test]"
 pytest
 python tests/smoke.py   # downloads the real tools and converts a test clip
 ```
+
+### The user guide
+
+The guide in [docs/guide](docs/guide) ships inside the package and opens from the **Guide** button. When you add, rename or remove an option, update the guide in the same pull request. `tests/test_guide.py` fails if a button, tick box or choice in the window isn't named in the guide, or if a picture it points to is missing.
+
+To retake every screenshot after a layout change (Linux, needs Xvfb and Pillow):
+
+```
+pip install pillow
+python scripts/screenshots.py
+```
+
+The script fills the window with example data, so it doesn't go online. The **Screenshots** workflow runs it on every push to `main` that touches the app or the guide, and opens a pull request when the pictures change.
 
 ### Releasing
 

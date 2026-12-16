@@ -41,6 +41,8 @@ class Settings:
     subs_auto: bool = True
     # Advanced options open or closed in the window.
     show_advanced: bool = False
+    # The list of tools and their versions open or closed.
+    show_tools: bool = False
 
     def __post_init__(self) -> None:
         if not self.output_dir:

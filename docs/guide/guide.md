@@ -1,0 +1,389 @@
+<!--
+This guide is bundled with ClipClaw and opens from the Guide button.
+When you add or rename an option, describe it here using the exact label
+from the window: tests/test_guide.py fails if a label is missing.
+To refresh the pictures, run: python scripts/screenshots.py
+-->
+
+# ClipClaw user guide
+
+ClipClaw downloads videos from YouTube and the other sites yt-dlp supports. You paste links, pick a folder and press Download. This guide explains every button and option. Press **Guide** at the top right of the window to open it inside ClipClaw at any time. It works offline, and the list on the left jumps to any section.
+
+## Downloading step by step
+
+Here's a full download from start to finish, using the default settings.
+
+1. **Copy a video link** from your browser's address bar, for example `https://www.youtube.com/watch?v=...`.
+2. **Press Paste** next to the Video links box. ClipClaw adds whatever is on your clipboard on a new line. You can also type or paste straight into the box. Put each link on its own line to download several in one go.
+3. **Check the Save to folder.** It starts as your Downloads folder (or your home folder if you don't have one). Press **Browse...** to pick another folder. ClipClaw remembers your choice.
+4. **Choose your options.** The defaults give you a 1080p MP4 at 50 frames per second that plays almost anywhere. The next section explains every option.
+5. **Press Download.** The status line under the buttons shows what's happening, and the log box below it describes each step in plain words.
+6. **When it's done,** the status line says something like "Finished: 1 saved" and the log lists the full path of each saved file. Press **Open** next to the Save to folder to open it in your file manager.
+
+If you press Download with an empty link box, ClipClaw asks you to paste a video link first.
+
+### What the files are called
+
+Each file is named after the video's title, followed by the site's video ID in square brackets. ClipClaw adds a tag for anything it changed, so different versions of the same video never overwrite each other.
+
+| You chose | Example file name |
+|---|---|
+| No conversion | `My video [abc123].webm` |
+| Convert to 1080p50 | `My video [abc123] [1080p50].mp4` |
+| Convert and burn in English subtitles | `My video [abc123] [1080p50] [en subs].mp4` |
+| Only part of the video, 1:00 to 2:30 | `My video [abc123] [1m00s-2m30s].mp4` |
+
+While a download runs, ClipClaw works in a hidden folder named `.clipclaw-...` inside your Save to folder. It deletes that folder when it's done, or when you cancel or close the app.
+
+### Your settings are saved
+
+ClipClaw saves your options every time you change one, and they come back next time you open it. Two options are the exception. **Use cookies from** and **Only part of the video** are always off when the app opens, so a setting from last time never changes a download by surprise. ClipClaw does remember which browser you picked for cookies, and whether you left the tools list and the advanced options open.
+
+## Every option, one by one
+
+The Options box has two parts. The main options are always on screen. The advanced options sit behind **Show advanced options**. Options that don't apply to your current choices turn grey, so you can always see which ones count.
+
+### Convert to 1080p50 (MP4)
+
+On by default. ClipClaw downloads the best stream up to 1080p and re-encodes it to 1920x1080 at 50 frames per second, as H.264 video with AAC audio. The result plays on nearly any TV, phone or editing program.
+
+Videos that aren't 16:9 get black bars instead of being cropped or stretched. A video filmed at 25 or 50 fps converts cleanly. A 30 or 60 fps video has frames repeated or dropped to reach 50, which can look slightly uneven on smooth camera pans.
+
+### Vertical videos: Rotate or Pillarbox
+
+These only work while **Convert to 1080p50** is on. They decide what happens to a portrait video, like a phone clip or a YouTube Short.
+
+- **Rotate to fill the frame** (the default) turns the video 90 degrees clockwise so it fills the whole landscape frame. Use this if you'll watch it on a screen you can turn.
+- **Pillarbox (black bars)** keeps the video upright in the middle of the frame with black bars on both sides.
+
+### Use the graphics card when it can (faster)
+
+On by default. It only counts when you're converting, burning in subtitles or cutting part of a video.
+
+The first time you convert in a session, ClipClaw tests the video encoders on your graphics card with a one-second clip and uses the first one that works. The log tells you which one it picked.
+
+| System | Encoders tried, in order |
+|---|---|
+| Windows | NVIDIA (NVENC), Intel Quick Sync, AMD (AMF) |
+| Linux | NVIDIA (NVENC), Intel Quick Sync |
+| macOS | VideoToolbox |
+
+If none works, or one fails partway through a video, ClipClaw switches to the x264 encoder on your CPU and keeps using it until you restart the app. Graphics card encoders make slightly bigger files for the same picture quality. Turn this off if file size matters more than speed.
+
+The box is greyed out while conversion is off, but its setting still applies when you cut part of a video.
+
+### Without conversion: Highest quality available or Highest available MP4
+
+These two choices only work when **Convert to 1080p50** is off. Untick the conversion box and they light up, and the Vertical videos choices turn grey.
+
+- **Highest quality available** (the default) gets the best video and audio the site offers, whatever the format. On YouTube that's often WebM or MKV, and it can be 4K or higher.
+- **Highest available MP4** gets the best MP4 stream. If the site has no MP4, ClipClaw downloads the best format and repackages it as MP4 without re-encoding.
+
+![Conversion off: the quality choices light up and the vertical video choices turn grey](screenshots/convert-off.png)
+
+### Audio only: MP3 or M4A (AAC)
+
+Tick **Audio only** to save just the sound. Conversion, subtitles and the quality choices turn grey, because they don't apply to audio.
+
+- **MP3** (the default) re-encodes the audio at the highest variable bitrate quality. Pick this if you need it to play on older devices.
+- **M4A (AAC)** keeps the site's own AAC audio exactly as it is when there is one, so nothing is re-encoded and the quality stays the same as the source.
+
+![Audio only ticked with M4A selected; conversion and quality options are grey](screenshots/audio-only.png)
+
+### Show advanced options
+
+Press **Show advanced options** to open five more options. The window grows taller to fit them, and the button changes to **Hide advanced options**. ClipClaw remembers whether you left it open.
+
+![Advanced options open](screenshots/advanced-open.png)
+
+### Audio language
+
+Some videos have more than one audio track, for example a YouTube video with dubbed audio. Pick a language here to get that track. The default is **Original language**.
+
+If a video has no track in the language you picked, you get the original audio and the log says so. A language also matches its regional versions, so Spanish (es) finds Latin American (es-419) and European (es-ES) audio too. This setting works with Audio only as well.
+
+![The Audio language list before a lookup](screenshots/audio-language-list.png)
+
+### Find this video's languages
+
+The language lists start with 32 common languages. To see what one video actually has, paste its link and press **Find this video's languages**. The button says "Looking..." while it runs.
+
+When it's done, the log lists the audio tracks and subtitles it found, and those languages move to the top of both lists, marked "in this video". The original audio is marked "original". If you have several links in the box, only the first one is looked up, but the language you pick applies to every link.
+
+![After Find this video's languages: the video's own languages at the top, marked in this video (example data)](screenshots/languages-found.png)
+
+### Burn in subtitles
+
+Tick **Burn in subtitles** and pick a language to draw the subtitles into the picture. They'll show in every player, but you can't turn them off afterwards. The default language is English.
+
+- With **Convert to 1080p50** on, the subtitles go in during the conversion, so it costs no extra time.
+- With conversion off, ClipClaw re-encodes the video once more at its own size and frame rate. The audio is copied untouched. A WebM download becomes an MKV file.
+
+If a video has no subtitles in that language, it's saved without them and the log says so. YouTube's automatic captions normally scroll and show each line twice. ClipClaw tidies them so each line appears once.
+
+![Burn in subtitles ticked with the subtitle language list open](screenshots/subtitles-list.png)
+
+### Use auto-generated captions if needed
+
+On by default, and only active while **Burn in subtitles** is ticked. When a video has no proper subtitles in your language, ClipClaw uses the site's automatic captions instead. On YouTube that includes automatic translations. Untick it if you only want subtitles a person wrote.
+
+### Download whole playlists and channels
+
+Off by default. With it off, a link like `watch?v=...&list=...` gets only that one video, even though it's part of a playlist.
+
+Turn it on and ClipClaw first asks for the list of videos in each playlist or channel link, then downloads them one at a time. The status line shows your place, like `[3/12]`. Each video can fail, be cancelled or be retried on its own. Reading the list adds a few seconds per link, so leave this off when you're only downloading single videos.
+
+### Use cookies from
+
+Some videos only play when you're signed in: age-restricted YouTube videos, members-only videos and paywalled news videos. To get them:
+
+1. Sign in to the site in your browser.
+2. Tick **Use cookies from** and pick that browser from the list.
+3. Download as normal. yt-dlp reads your sign-in cookies from the browser.
+
+The list has Firefox, Chrome, Edge, Brave, Opera, Vivaldi and Chromium, plus Safari on a Mac. Firefox works best on every system. On Windows, Chrome, Edge and other Chromium browsers lock and encrypt their cookies in a way yt-dlp often can't read. If the log mentions the cookie database or decryption, switch to Firefox for that site.
+
+The cookies stay on your computer and only go to the video site. ClipClaw never stores or sends them anywhere else. The box is unticked every time you open the app.
+
+![Use cookies from ticked with the browser list open](screenshots/cookies-list.png)
+
+### Only part of the video
+
+Tick **Only part of the video, from** and type a start and end time. You can use seconds (`90`), minutes and seconds (`1:30`) or hours, minutes and seconds (`1:02:03`).
+
+- Leave the start blank to begin at 0:00.
+- Leave the end blank to go to the end of the video.
+- The times apply to every link in the box.
+
+The cut is exact to the frame, so the clip is re-encoded. With conversion off and **Highest quality available**, clips are saved as MKV with H.264, because re-encoding to WebM is very slow. The file name gets the times added, for example `[1m00s-2m30s]`, so a clip never replaces the full video.
+
+If the end time comes before the start, ClipClaw tells you and doesn't start. If you tick the box but leave both times blank, it asks you to type a time or untick the box. This option is off and blank every time you open the app.
+
+![Only part of the video, from 1:00 to 2:30](screenshots/part-of-video.png)
+
+### The summary next to Show advanced options
+
+When the advanced options are hidden, the grey text next to the button lists any of them that are switched on, for example "On: Spanish audio, English subtitles burned in, whole playlists, only part of the video". A hidden setting can't change a download without you noticing.
+
+![Advanced options hidden, with the On: summary next to the button](screenshots/advanced-summary.png)
+
+## Progress, the log, Cancel and Retry failed
+
+### The status line and progress bar
+
+The line under the buttons shows the step that's running now, a percentage and the time left. The bar to the right of the buttons fills up to match. With more than one link, the line starts with your place in the batch, like `[1/3]`.
+
+You'll see these steps, depending on your options:
+
+| Status line says | What's happening |
+|---|---|
+| Reading link 1 of 3... | Playlists are on and ClipClaw is listing the videos in each link. |
+| Downloading | yt-dlp is downloading the video and audio. The line also shows the speed. |
+| Cutting the clip | Only part of the video is on and the clip is being cut and re-encoded. |
+| Converting to 1080p50 | ffmpeg is converting the video. |
+| Burning in subtitles | Conversion is off and the subtitles are being drawn into the picture. |
+| Finished: 3 saved | Every link worked. |
+| Finished: 2 saved, 1 failed (see log, or press Retry failed) | Some links failed. |
+
+If yt-dlp can't tell how long a video is, the line shows how much is done (for example "1:20 done") instead of a percentage.
+
+![Downloading the first of three links, with speed, time left and percentage (example data)](screenshots/downloading.png)
+
+### The log
+
+The box under the status line describes each step in plain words. Instead of yt-dlp's "Downloading tv samsung player API JSON", you see "Asking YouTube which formats it offers, posing as its Samsung TV app." Warnings and errors always show exactly as yt-dlp wrote them, so you can search for them online.
+
+When a download finishes, the log lists the full path of every file it saved.
+
+![Converting to 1080p50 with the graphics card, as the plain-words log shows it (example data)](screenshots/converting.png)
+
+### Show yt-dlp's own messages
+
+Tick this box under the log to see yt-dlp's original lines instead of the plain versions. The whole log redraws at once, so you can switch back and forth at any time. This is handy when you're asking for help on a forum or comparing with yt-dlp's documentation. Bug reports always include the original lines, whichever view you have on.
+
+![The same log with Show yt-dlp's own messages ticked](screenshots/raw-log.png)
+
+### Cancel
+
+**Cancel** lights up while a download is running. Press it to stop the current download and skip the rest of the batch. The status line says "Cancelling..." while yt-dlp and ffmpeg stop, then the log says "Cancelled." ClipClaw deletes its unfinished temporary files.
+
+Closing the window mid-download does the same thing. ClipClaw waits up to 10 seconds for the download to stop and clean up before it closes.
+
+### Retry failed
+
+If some links in a batch fail, the button under Cancel changes to **Retry failed (1)**, with the number of failed links. Press it and ClipClaw replaces the contents of the link box with just the failed links and downloads them again. The links that worked aren't touched.
+
+With playlists on, only the videos that failed are retried, not the whole playlist. Each failure is also written in the log, starting with "Failed:", so you can see what went wrong before you retry.
+
+![Finished with 2 saved and 1 failed; Retry failed (1) is lit (example data)](screenshots/retry-failed.png)
+
+## Reporting bugs and asking for features
+
+Press **Bugs / feature requests** at the bottom right of the window. A small form opens.
+
+1. Pick **Bug** or **Feature request**.
+2. Type what happened, or what you'd like. If it's about a download, paste the video link.
+3. Add your name if you want a reply that uses it. It's optional, and ClipClaw remembers it for next time.
+4. Leave **Include the log of this session** ticked if it's a bug. It adds the newest lines of the log, with your home folder shown as `~`. The box is grey if the log is empty.
+5. Press **Send**. A message confirms it went through. If it didn't, you'll see why, and your text stays in the form so you can try again.
+
+The grey line above the warning shows what ClipClaw adds on its own: your username, the ClipClaw version, your operating system and your Python version. Your message, the log and those details are encrypted so only the developer can read them. The report's title and the name you typed are public.
+
+![The Bugs / feature requests form](screenshots/feedback.png)
+
+## Installing and first launch
+
+ClipClaw runs on Windows, macOS and Linux.
+
+Only download videos you have the right to download, and respect each site's terms.
+
+### On Windows
+
+1. Download `install-clipclaw.bat` from the ClipClaw GitHub page.
+2. Double-click it. A black console window opens and works through six steps: Python, pipx, ClipClaw, your PATH, the tools, and shortcuts.
+3. If you don't have Python 3.10 or newer, it installs Python 3.14 for you with winget.
+4. Near the end it asks whether you want a desktop shortcut. A Start menu shortcut is always added.
+
+You don't need admin rights. You can run the same file again later to update ClipClaw.
+
+### On macOS or Linux
+
+You need Python 3.10 or newer. Open a terminal and run one of these:
+
+```
+pipx install clipclaw
+```
+
+```
+pip install clipclaw
+```
+
+Then start it with `clipclaw` (or `python -m clipclaw`).
+
+On Linux, if you see `No module named tkinter`, install the window toolkit first: `sudo apt install python3-tk` on Debian or Ubuntu, or `sudo dnf install python3-tkinter` on Fedora.
+
+### The first launch
+
+The first time you open ClipClaw it downloads about 150 MB of helper tools: yt-dlp, ffmpeg, ffprobe and deno. Give it a minute. The Download button stays grey until they're in place, and the status line shows each download, for example "Downloading ffmpeg: 42.2 of 98.3 MB".
+
+![First launch: the tools are downloading and the Download button is grey](screenshots/first-launch.png)
+
+Once everything is installed, the status line changes to "Ready" and the Download button turns blue. Later launches only check for updates, which takes a few seconds.
+
+![Ready: the Download button is blue, and Check for updates and Guide sit at the top right](screenshots/ready.png)
+
+The tools go in your user folder, so they never touch the rest of the system:
+
+| System | Tools folder |
+|---|---|
+| Windows | `%LOCALAPPDATA%\clipclaw\bin` |
+| macOS | `~/Library/Application Support/clipclaw/bin` |
+| Linux | `~/.local/share/clipclaw/bin` |
+
+## Keeping tools up to date
+
+Every time you open ClipClaw, it checks itself and its four helper tools for a new version and installs any tool update on its own. You don't have to do anything.
+
+### Show tools and versions
+
+The list of tools is hidden to keep the window small. Press **Show tools and versions** at the top left to open the Tools box, and the button changes to **Hide tools and versions**. The window grows taller to fit the list. ClipClaw remembers whether you left it open.
+
+![The Tools box open, with every tool up to date](screenshots/tools-open.png)
+
+### The flags next to the button
+
+While the list is hidden, coloured text next to the button tells you about anything that needs your attention, so a problem never hides behind the button. When everything is fine, there's no text at all.
+
+| Flag | Colour | What it means |
+|---|---|---|
+| deno missing | Red | ClipClaw has no copy of that tool. If it's yt-dlp, ffmpeg or ffprobe, you can't download until it's installed. |
+| Tools missing | Red | None of the tools could be installed, usually because you're offline on the first launch. |
+| Tool check failed | Red | The check stopped with an unexpected error. Press **Check for updates** to try again. |
+| yt-dlp couldn't update | Amber | The update failed, so that tool may be out of date. ClipClaw keeps using the copy it already has. |
+| Tools couldn't update | Amber | Every tool update failed, usually because you're offline. |
+| ClipClaw 0.2.6 available | Amber | A newer ClipClaw is out. |
+
+![Tools hidden, with a red flag for a missing tool and an amber flag for an update that failed (example data)](screenshots/tools-flag.png)
+
+Open the list to see the details.
+
+### Reading the Tools box
+
+Each line in the Tools box shows the installed version and a short status in brackets. The colour tells you if anything needs your attention.
+
+| Status | Colour | What it means |
+|---|---|---|
+| Checking... | Grey | The check is still running. |
+| Up to date | Green | You have the newest version. |
+| Installed or Updated | Green | ClipClaw just downloaded a new copy. |
+| Using the system copy | Amber | There's no official build for your computer, so ClipClaw uses the copy it found on your PATH. |
+| An error message | Amber | The update failed, often because you're offline. ClipClaw keeps using the copy it already has. |
+| No build for ... Install it yourself. | Red | There's no official build and no copy on your PATH. Install that tool yourself. |
+| Any other red message | Red | The tool couldn't be downloaded and there's no copy to fall back on. |
+
+The ClipClaw line works the same way. It can also say "0.2.6 available" in amber when a newer ClipClaw is out, or "Couldn't check. Are you offline?" if it couldn't reach PyPI.
+
+### Check for updates
+
+Press **Check for updates** at the top right of the window, next to **Guide**, to run the whole check again without restarting. It checks the four tools and ClipClaw at the same time. The button is greyed out while a download or another check is running.
+
+If you press it and ClipClaw is already the newest version, the log says so, for example "ClipClaw 0.2.5 is the newest version."
+
+### Updating ClipClaw itself
+
+When a newer ClipClaw is out, a small window called "ClipClaw update" opens. It waits until the tool check or any running download has finished, so it never interrupts you.
+
+- **Update** installs the new version. On Windows, ClipClaw closes and the installer runs again in a new window. It only reinstalls ClipClaw and skips the other steps. On macOS and Linux, ClipClaw upgrades itself with pip, then asks "Restart now to use it?"
+- **Stay on 0.2.5** (or whatever version you have) closes the window. You'll be asked again next time you open the app.
+
+![The ClipClaw update window with Update and Stay on buttons (example version)](screenshots/update-offer.png)
+
+You can also update by hand. On Windows, run `install-clipclaw.bat` again. On macOS and Linux, run `pipx upgrade clipclaw` if you installed with pipx.
+
+### How the tools are checked
+
+Every tool comes from its official release page over HTTPS and is checked against its published SHA-256 checksum before it's installed. For yt-dlp, ClipClaw also checks the digital signature on the checksum file against yt-dlp's signing key, which is built into the app. A download that fails any check isn't installed, and the copy you already have keeps working.
+
+## Troubleshooting and common questions
+
+**The Download button stays grey.** ClipClaw hasn't found yt-dlp, ffmpeg or ffprobe yet, and a red flag next to **Show tools and versions** names the missing one. The status line says "yt-dlp, ffmpeg or ffprobe is missing. Check your connection and try again." Connect to the internet and press **Check for updates**.
+
+**I opened ClipClaw offline.** That's fine once the tools are installed. ClipClaw keeps using the copies it already has, and an amber "Tools couldn't update" flag shows until you're back online.
+
+**The video needs me to sign in, or it says it's age-restricted.** Sign in to the site in Firefox, then tick **Use cookies from** and choose Firefox.
+
+**The log mentions the cookie database or decryption.** This usually happens with Chrome or Edge on Windows. Use Firefox for that site instead.
+
+**My video came out without subtitles.** The video doesn't have subtitles in the language you picked. Press **Find this video's languages** to see what it has, and make sure **Use auto-generated captions if needed** is ticked.
+
+**The audio is in the wrong language.** The video may not have a track in the language you picked, so ClipClaw kept the original. The log says so. Press **Find this video's languages** to see which tracks it has.
+
+**I pasted a playlist link but only got one video.** Open the advanced options and tick **Download whole playlists and channels**.
+
+**Converting is slow.** Make sure **Use the graphics card when it can** is ticked, and check the log for the line that starts "Converting with". If it names x264, your graphics card's encoder didn't pass the test or failed on an earlier video. Restart ClipClaw to test it again. To skip conversion entirely, untick **Convert to 1080p50**.
+
+**Smooth camera pans look a little jumpy.** The video was filmed at 30 or 60 fps and had to be changed to 50. Untick **Convert to 1080p50** to keep the original frame rate.
+
+**Cutting a clip takes ages.** The clip is re-encoded so the cut is exact. On an older computer without a usable graphics card encoder, a long or 4K clip can take longer than the clip itself. The status line shows "Cutting the clip" with the time left.
+
+**Which sites work?** Every site yt-dlp supports. ClipClaw also adds support for News Corp Australia sites such as news.com.au, the Herald Sun, The Daily Telegraph and NT News. Paywalled videos still need a subscription and **Use cookies from**.
+
+**Where are my settings stored?** In a file called `settings.json`:
+
+| System | Settings folder |
+|---|---|
+| Windows | `%APPDATA%\clipclaw` |
+| macOS | `~/Library/Application Support/clipclaw` |
+| Linux | `~/.config/clipclaw` |
+
+**Can I stop ClipClaw checking for its own updates?** Yes. Set the environment variable `CLIPCLAW_NO_SELF_UPDATE` to `1` before starting it. The Tools box then says "Update check turned off". The helper tools still update.
+
+## Opening this guide
+
+Press **Guide** at the top right of the main window. The guide opens in its own window, with every section listed on the left. Click a section to jump to it. Press Escape or close the window when you're done. Pressing **Guide** again brings the same window back to the front.
+
+![This guide in its own window, opened with the Guide button](screenshots/guide-window.png)
+
+## About the screenshots
+
+The screenshots show ClipClaw running on Linux, so buttons and fonts look a little different on Windows and macOS. The window layout and every label are the same. They're taken by a script that opens ClipClaw and fills it with example data, so the links, file names, versions and log lines in them are made up. The update offer and the tools flags show a made-up newer version.

@@ -19,6 +19,7 @@ from . import (
     __version__,
     feedback,
     friendly,
+    guide,
     paths,
     selfupdate,
     settings as settings_mod,
@@ -39,6 +40,16 @@ from .settings import (
 POLL_MS = 80
 
 ORIGINAL_AUDIO = "Original language"
+# The two buttons that open and close a section, and the text they show.
+TOOLS_SHOW = "Show tools and versions"
+TOOLS_HIDE = "Hide tools and versions"
+ADV_SHOW = "Show advanced options"
+ADV_HIDE = "Hide advanced options"
+# Status colours, the same in the Tools box and the flags beside it.
+GREEN = "#1a7f37"
+AMBER = "#9a6700"
+RED = "#cf222e"
+GREY = "#666"
 # The Download button's colours on Windows and Linux. On macOS it's the
 # system's own blue default button instead.
 DOWNLOAD_BG = "#1f6feb"
@@ -106,6 +117,11 @@ class App:
         self.log_entries: List[Tuple[str, Optional[str]]] = []
         self.item_prefix = ""
         self.looking_up = False
+        # The last tool check's result and ClipClaw's own update state,
+        # for the flags beside "Show tools and versions".
+        self.tool_result: Optional[tools_mod.UpdateResult] = None
+        self.tool_check_failed = False
+        self.app_newer: Optional[str] = None
 
         root.title(f"ClipClaw {__version__}")
         self._set_icon()
@@ -134,25 +150,47 @@ class App:
         main.pack(fill="both", expand=True)
         main.columnconfigure(0, weight=1)
 
-        # Tools
+        # Top bar: the Tools section's button and flags, Check for updates
+        # and Guide. The list of tools is tucked away until it's opened.
+        top = ttk.Frame(main)
+        top.grid(row=0, column=0, sticky="ew", padx=10, pady=(0, 4))
+        top.columnconfigure(1, weight=1)
+        self.tools_btn = ttk.Button(top, command=self._toggle_tools, width=24)
+        self.tools_btn.grid(row=0, column=0, sticky="w")
+        flags = ttk.Frame(top)
+        flags.grid(row=0, column=1, sticky="w", padx=(10, 0))
+        # Red for a tool that's missing, amber for one that's out of date.
+        # They wrap instead of widening the window.
+        scale = self._ui_scale()
+        self.tools_flag_red = ttk.Label(flags, foreground=RED, wraplength=round(150 * scale))
+        self.tools_flag_red.pack(side="left")
+        self.tools_flag_amber = ttk.Label(flags, foreground=AMBER, wraplength=round(220 * scale))
+        self.tools_flag_amber.pack(side="left")
+        self.update_btn = ttk.Button(top, text="Check for updates", command=self.check_all_updates)
+        self.update_btn.grid(row=0, column=2, sticky="e", padx=(6, 0))
+        self.guide_btn = ttk.Button(top, text="Guide", command=self.open_guide)
+        self.guide_btn.grid(row=0, column=3, sticky="e", padx=(6, 0))
+
         tools_box = ttk.LabelFrame(main, text="Tools", padding=8)
-        tools_box.grid(row=0, column=0, sticky="ew", **pad)
+        tools_box.grid(row=1, column=0, sticky="ew", **pad)
         tools_box.columnconfigure(1, weight=1)
         ttk.Label(tools_box, text="ClipClaw", width=9).grid(row=0, column=0, sticky="w")
-        self.app_label = ttk.Label(tools_box, text=f"{__version__}  (Checking...)", foreground="#666")
+        self.app_label = ttk.Label(tools_box, text=f"{__version__}  (Checking...)", foreground=GREY)
         self.app_label.grid(row=0, column=1, sticky="w")
         self.tool_labels = {}
         for i, name in enumerate(tools_mod.TOOLS, 1):
             ttk.Label(tools_box, text=name, width=9).grid(row=i, column=0, sticky="w")
-            lbl = ttk.Label(tools_box, text="Checking...", foreground="#666")
+            lbl = ttk.Label(tools_box, text="Checking...", foreground=GREY)
             lbl.grid(row=i, column=1, sticky="w")
             self.tool_labels[name] = lbl
-        self.update_btn = ttk.Button(tools_box, text="Check for updates", command=self.check_all_updates)
-        self.update_btn.grid(row=0, column=2, rowspan=2, sticky="ne")
+        self.tools_box = tools_box
+        self.main = main
+        self.tools_shown = True
+        self.adv_shown = True
 
         # URLs
         url_box = ttk.LabelFrame(main, text="Video links (one per line)", padding=8)
-        url_box.grid(row=1, column=0, sticky="ew", **pad)
+        url_box.grid(row=2, column=0, sticky="ew", **pad)
         url_box.columnconfigure(0, weight=1)
         self.url_text = tk.Text(url_box, height=3, wrap="none", undo=True)
         self.url_text.grid(row=0, column=0, sticky="ew")
@@ -160,7 +198,7 @@ class App:
 
         # Output folder
         out_box = ttk.LabelFrame(main, text="Save to", padding=8)
-        out_box.grid(row=2, column=0, sticky="ew", **pad)
+        out_box.grid(row=3, column=0, sticky="ew", **pad)
         out_box.columnconfigure(0, weight=1)
         self.out_var = tk.StringVar(value=self.settings.output_dir)
         ttk.Entry(out_box, textvariable=self.out_var).grid(row=0, column=0, sticky="ew")
@@ -169,7 +207,7 @@ class App:
 
         # Options
         opt_box = ttk.LabelFrame(main, text="Options", padding=8)
-        opt_box.grid(row=3, column=0, sticky="ew", **pad)
+        opt_box.grid(row=4, column=0, sticky="ew", **pad)
         self.convert_var = tk.BooleanVar(value=self.settings.convert_1080p50)
         self.quality_var = tk.StringVar(value=self.settings.quality)
         self.vertical_var = tk.StringVar(value=self.settings.vertical)
@@ -329,12 +367,12 @@ class App:
         ).pack(side="left")
         self.opt_box = opt_box
         self.advanced = [w for w in opt_box.grid_slaves() if int(w.grid_info()["row"]) >= self.ADV_FIRST_ROW]
-        self.adv_shown = True
         self._show_advanced(self.settings.show_advanced, resize=False, force=True)
+        self._show_tools_box(self.settings.show_tools, resize=False, force=True)
 
         # Actions and progress
         act = ttk.Frame(main)
-        act.grid(row=4, column=0, sticky="ew", padx=10, pady=(8, 4))
+        act.grid(row=5, column=0, sticky="ew", padx=10, pady=(8, 4))
         act.columnconfigure(2, weight=1)
         self.download_btn = self._make_download_button(act)
         self.download_btn.grid(row=0, column=0, sticky="nsw")
@@ -358,12 +396,12 @@ class App:
         self.progress = ttk.Progressbar(act, mode="determinate", maximum=100)
         self.progress.grid(row=0, column=2, sticky="ew", padx=(10, 0))
         self.status_var = tk.StringVar(value="Updating tools...")
-        ttk.Label(main, textvariable=self.status_var).grid(row=5, column=0, sticky="w", padx=10)
+        ttk.Label(main, textvariable=self.status_var).grid(row=6, column=0, sticky="w", padx=10)
 
         # Log
         log_box = ttk.Frame(main)
-        log_box.grid(row=6, column=0, sticky="nsew", **pad)
-        main.rowconfigure(6, weight=1)
+        log_box.grid(row=7, column=0, sticky="nsew", **pad)
+        main.rowconfigure(7, weight=1)
         log_box.columnconfigure(0, weight=1)
         log_box.rowconfigure(0, weight=1)
         self.log_text = tk.Text(log_box, height=6, state="disabled", wrap="word", font="TkFixedFont")
@@ -374,7 +412,7 @@ class App:
 
         # Bottom bar
         bottom = ttk.Frame(main)
-        bottom.grid(row=7, column=0, sticky="ew", padx=10, pady=(2, 0))
+        bottom.grid(row=8, column=0, sticky="ew", padx=10, pady=(2, 0))
         ttk.Button(bottom, text="Bugs / feature requests", command=self.open_feedback).pack(side="right")
         self.raw_log_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(
@@ -386,40 +424,95 @@ class App:
         self.settings.show_advanced = self.adv_shown
         self._save_settings()
 
+    def _toggle_tools(self) -> None:
+        self._show_tools_box(not self.tools_shown)
+        self.settings.show_tools = self.tools_shown
+        self._save_settings()
+
     def _show_advanced(self, show: bool, resize: bool = True, force: bool = False) -> None:
-        """Open or close Advanced options. The window grows or shrinks by
-        the section's height, even after it has been
-        resized by hand (Tk stops fitting the window to its contents then)."""
+        """Open or close Advanced options."""
         if show == self.adv_shown and not force:
             return
-        if resize:
-            self.root.update_idletasks()
-        before = self.opt_box.winfo_reqheight()
+
+        def change() -> None:
+            for w in self.advanced:
+                if show:
+                    w.grid()
+                else:
+                    w.grid_remove()
+            self.adv_shown = show
+            self.adv_btn.configure(text=ADV_HIDE if show else ADV_SHOW)
+            self._update_advanced_summary()
+
+        self._resize_around(change, show, resize)
+
+    def _show_tools_box(self, show: bool, resize: bool = True, force: bool = False) -> None:
+        """Open or close the list of tools and their versions."""
+        if show == self.tools_shown and not force:
+            return
+
+        def change() -> None:
+            if show:
+                self.tools_box.grid()
+            else:
+                self.tools_box.grid_remove()
+            self.tools_shown = show
+            self.tools_btn.configure(text=TOOLS_HIDE if show else TOOLS_SHOW)
+            self._update_tools_flags()
+
+        self._resize_around(change, show, resize)
+
+    def _resize_around(self, change, show: bool, resize: bool) -> None:
+        """Run change(), which shows or hides a section, and grow or shrink
+        the window by the section's height, even after it has been
+        resized by hand (Tk stops fitting the window to its contents then)."""
+        if not resize:
+            change()
+            return
+        self.root.update_idletasks()
+        before = self.main.winfo_reqheight()
         # Measured before the change: while the window has never been
         # resized, Tk refits it to its contents by itself.
         width, height = self.root.winfo_width(), self.root.winfo_height()
-        for w in self.advanced:
-            if show:
-                w.grid()
-            else:
-                w.grid_remove()
-        self.adv_shown = show
-        self.adv_btn.configure(text="Hide advanced options" if show else "Show advanced options")
-        self._update_advanced_summary()
-        if not resize:
-            return
+        change()
         self.root.update_idletasks()
-        change = self.opt_box.winfo_reqheight() - before
+        diff = self.main.winfo_reqheight() - before
         if width <= 1:
             return  # not on screen yet: Tk sizes it to fit when it is
-        new_height = height + change
+        new_height = height + diff
         if show:
             # Not past the bottom of the screen; leave room for a taskbar.
             room = self.root.winfo_screenheight() - self.root.winfo_y() - 60
             new_height = max(height, min(new_height, room))
-        # Wider too, if the options need it.
+        # Wider too, if the section needs it.
         width = max(width, self.root.winfo_reqwidth())
         self.root.geometry(f"{width}x{max(new_height, 300)}")
+
+    def _update_tools_flags(self) -> None:
+        """While the tools are hidden, flag any that are missing (red) or
+        out of date (amber), so a problem never hides behind the button."""
+        red, amber = [], []
+        if not self.tools_shown:
+            missing, stale = [], []
+            if self.tool_check_failed:
+                red.append("Tool check failed")
+            elif self.tool_result:
+                for name in tools_mod.TOOLS:
+                    st = self.tool_result.tools.get(name)
+                    if not st or not st.path:
+                        missing.append(name)
+                    elif st.state == "error":
+                        stale.append(name)
+            every = len(tools_mod.TOOLS)
+            if missing:
+                red.append("Tools missing" if len(missing) == every else f"{_and(missing)} missing")
+            if stale:
+                amber.append("Tools couldn't update" if len(stale) == every else f"{_and(stale)} couldn't update")
+            if self.app_newer:
+                amber.append(f"ClipClaw {self.app_newer} available")
+        self.tools_flag_red.configure(text=", ".join(red))
+        self.tools_flag_amber.configure(text=", ".join(amber))
+        self.tools_flag_amber.pack_configure(padx=(10, 0) if red and amber else 0)
 
     def _update_advanced_summary(self) -> None:
         """While Advanced options is closed, say which of them are on, so
@@ -441,6 +534,9 @@ class App:
         if self.section_var.get():
             on.append("only part of the video")
         self.adv_summary.configure(text="On: " + ", ".join(on) if on else "")
+
+    def open_guide(self) -> None:
+        guide.open_guide(self.root)
 
     def _make_download_button(self, parent: tk.Widget) -> ttk.Button:
         """A big, coloured Download button, so it's the first thing you see."""
@@ -771,7 +867,9 @@ class App:
         self.check_for_app_update(manual=True)
 
     def check_for_app_update(self, manual: bool = False) -> None:
-        self.app_label.configure(text=f"{__version__}  (Checking...)", foreground="#666")
+        self.app_label.configure(text=f"{__version__}  (Checking...)", foreground=GREY)
+        self.app_newer = None
+        self._update_tools_flags()
 
         def work() -> None:
             self.events.put(("app_status", selfupdate.status(), manual))
@@ -781,13 +879,15 @@ class App:
     def _show_app_status(self, result: tuple, manual: bool) -> None:
         state, version, wheel = result
         texts = {
-            "newer": (f"{__version__}  ({version} available)", "#9a6700"),
-            "current": (f"{__version__}  (Up to date)", "#1a7f37"),
-            "error": (f"{__version__}  (Couldn't check. Are you offline?)", "#9a6700"),
-            "off": (f"{__version__}  (Update check turned off)", "#666"),
+            "newer": (f"{__version__}  ({version} available)", AMBER),
+            "current": (f"{__version__}  (Up to date)", GREEN),
+            "error": (f"{__version__}  (Couldn't check. Are you offline?)", AMBER),
+            "off": (f"{__version__}  (Update check turned off)", GREY),
         }
         text, colour = texts.get(state, texts["error"])
         self.app_label.configure(text=text, foreground=colour)
+        self.app_newer = version if state == "newer" and version else None
+        self._update_tools_flags()
         if state == "newer" and version and wheel:
             # Offered once the tool check (or a download) has finished.
             self.pending_update = (version, wheel)
@@ -879,7 +979,10 @@ class App:
         self.progress.configure(mode="indeterminate")
         self.progress.start(12)
         for lbl in self.tool_labels.values():
-            lbl.configure(text="Checking...", foreground="#666")
+            lbl.configure(text="Checking...", foreground=GREY)
+        self.tool_result = None
+        self.tool_check_failed = False
+        self._update_tools_flags()
 
         def work() -> None:
             def prog(label: str, done: int, total: int) -> None:
@@ -909,15 +1012,20 @@ class App:
             self._set_busy(False)
 
     def _show_tool_labels(self, result: Optional[tools_mod.UpdateResult]) -> None:
-        colours = {"ok": "#1a7f37", "updated": "#1a7f37", "system": "#9a6700", "error": "#9a6700", "missing": "#cf222e"}
+        colours = {"ok": GREEN, "updated": GREEN, "system": AMBER, "error": AMBER, "missing": RED}
+        self.tool_result = result
+        self.tool_check_failed = result is None
+        self._update_tools_flags()
         if result:
             for name, lbl in self.tool_labels.items():
                 st = result.tools.get(name)
                 if not st:
-                    lbl.configure(text="Unknown", foreground="#cf222e")
+                    lbl.configure(text="Unknown", foreground=RED)
                     continue
                 text = f"{st.version or 'version unknown'}  ({st.message})" if st.path else st.message
-                lbl.configure(text=text, foreground=colours.get(st.state, "#000"))
+                # An error with no copy to fall back on means the tool is missing.
+                colour = colours.get(st.state, "#000") if st.path else RED
+                lbl.configure(text=text, foreground=colour)
 
     # ------------------------------------------------------------- download
 
@@ -1164,6 +1272,13 @@ class App:
                 self.worker.join(timeout=10)
         self._save_settings()
         self.root.destroy()
+
+
+def _and(names: List[str]) -> str:
+    """yt-dlp, ffmpeg and deno"""
+    if len(names) < 3:
+        return " and ".join(names)
+    return ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def main() -> None:
