@@ -17,6 +17,8 @@ AUDIO_MP3 = "mp3"
 AUDIO_M4A = "m4a"
 
 # Browsers yt-dlp can read cookies from. "" means don't use cookies.
+# Live recording blocks: 1 minute to 12 hours.
+LIVE_SPLIT_MAX_MINUTES = 720
 COOKIE_BROWSERS = ("firefox", "chrome", "edge", "brave", "opera", "vivaldi", "chromium", "safari")
 
 
@@ -47,6 +49,10 @@ class Settings:
     live_wait: bool = False
     # Convert the MPEG-TS recording with ffmpeg once it ends.
     live_convert: bool = False
+    # Save the recording in blocks of this many minutes, which join back
+    # with nothing missing or repeated.
+    live_split: bool = False
+    live_split_minutes: int = 10
     # Advanced options open or closed in the window.
     show_advanced: bool = False
     # The list of tools and their versions open or closed.
@@ -67,6 +73,8 @@ class Settings:
             self.audio_lang = ""
         if not valid_code(self.subs_lang):
             self.subs_lang = "en"
+        if not 1 <= self.live_split_minutes <= LIVE_SPLIT_MAX_MINUTES:
+            self.live_split_minutes = 10
 
     @property
     def converting(self) -> bool:

@@ -237,7 +237,7 @@ class Shots:
         self.save(name, self.root)
 
     def shot_live_stream(self, name):
-        self.root, app = self.window(live_wait=True)
+        self.root, app = self.window(live_wait=True, live_split=True)
         self.links(app, [LIVE_URL])
         app.live_var.set(True)
         app._toggle_live()

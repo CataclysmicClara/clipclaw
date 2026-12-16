@@ -34,6 +34,7 @@ Each file is named after the video's title, followed by the site's video ID in s
 | Only part of the video, 1:00 to 2:30 | `My video [abc123] [1m00s-2m30s].mp4` |
 | Live stream | `My stream 2026-12-16 21_04 [abc123].ts` |
 | Live stream, converted when it ends | `My stream 2026-12-16 21_04 [abc123] [1080p50].mp4` |
+| Live stream in blocks | `My stream 2026-12-16 21_04 [abc123] 001.ts`, `... 002.ts` and so on |
 
 While a download runs, ClipClaw works in a hidden folder named `.clipclaw-...` inside your Save to folder. It deletes that folder when it's done, or when you cancel or close the app. A live stream is the exception: it's recorded straight into the Save to folder, so you never lose it (see Live stream below).
 
@@ -94,7 +95,7 @@ Tick **Audio only** to save just the sound. Conversion, subtitles and the qualit
 
 ### Live stream
 
-Tick **Live stream** to record a stream that's live now, or one that's about to start. Three more choices fold out under it, and the window gets taller to fit them. Nothing above them moves and the window doesn't get wider. Untick it and they fold away again. The box is off every time you open the app, but the choices under it are remembered.
+Tick **Live stream** to record a stream that's live now, or one that's about to start. Four more choices fold out under it, and the window gets taller to fit them. Nothing above them moves and the window doesn't get wider. Untick it and they fold away again. The box is off every time you open the app, but the choices under it are remembered.
 
 ![Live stream ticked, with its choices folded out](screenshots/live-stream.png)
 
@@ -114,6 +115,14 @@ Tick **Live stream** to record a stream that's live now, or one that's about to 
 | Neither | An MP4 with the video and audio copied as they are, which takes a minute or two even for a long stream |
 
 The recording is deleted once the converted file is saved. If the conversion fails, or you press Cancel while it runs, you keep the recording.
+
+**Split into blocks of [10] minutes** saves the recording as a row of shorter files instead of one long one. They're numbered in order: `My stream 2026-12-16 21_04 [abc123] 001.ts`, then `002.ts`, and so on. Type how long you want each block, from 1 to 720 minutes (12 hours). The minutes box is grey until you tick it.
+
+- Each block starts on a keyframe, the point where a video can start cleanly. Live streams usually send one every 2 to 4 seconds, so a 10-minute block can come out at 9:58 or 10:03.
+- Every frame and every bit of sound goes into exactly one block. Put the blocks one after the other in your video editor and nothing is missing or repeated.
+- With **From now**, each block is saved while the stream records, so you can open the finished ones before the stream ends. With **From the start**, ClipClaw records one file and cuts it into blocks once the recording ends. That's because YouTube sends the video and sound of those recordings separately, and they're only joined at the end.
+- **Stop recording**, a dropped connection and Cancel all keep every block recorded so far. The last block is just shorter.
+- With **Convert with ffmpeg when it ends** also ticked, each block is converted on its own once the recording ends, so you get `... 001.mp4`, `... 002.mp4` and so on. An MP4 with the video and sound copied, or an M4A, joins exactly. A 1080p50 MP4 or an MP3 is re-encoded block by block, so each join can be out by up to one frame or a few hundredths of a second of sound.
 
 Leave the box unticked to keep the recording as it is. ClipClaw always records live streams as MPEG-TS (`.ts`). A `.ts` file plays even when the recording stops early, so you can open it in VLC while it's still recording, and a dropped connection never leaves you with a broken file. Some editing programs don't open `.ts` files, so tick the box if you'll edit the video.
 
@@ -406,6 +415,8 @@ Every tool comes from its official release page over HTTPS and is checked agains
 **Cutting a clip takes ages.** The clip is re-encoded so the cut is exact. On an older computer without a usable graphics card encoder, a long or 4K clip can take longer than the clip itself. The status line shows "Cutting the clip" with the time left.
 
 **Does Live stream work on Twitch?** Yes. Paste the channel link, like `twitch.tv/name`. **Wait until it starts** works there: ClipClaw checks every 30 seconds while the channel is offline. **From the start** only works if the streamer saves past broadcasts. Twitch can put ads in the stream, and those end up in the recording.
+
+**Can I record a long stream in smaller files?** Yes. Tick **Split into blocks of** under Live stream and type how many minutes each file should be. The blocks join back in any video editor with nothing missing or repeated.
 
 **My live recording is a .ts file.** That's how ClipClaw records every live stream, so a recording cut short still plays. VLC and most players open it. To get an MP4, tick **Convert with ffmpeg when it ends** before you start.
 

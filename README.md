@@ -57,6 +57,7 @@ The log box says in plain words what yt-dlp is doing, for example "Asking YouTub
 | Start recording: From now / From the start | From now | Only applies to live streams. From the start passes `--live-from-start`. |
 | Wait until it starts (checks every 30 seconds) | Off | Only applies to live streams. Passes `--wait-for-video 30-30`. |
 | Convert with ffmpeg when it ends | Off | Only applies to live streams. Converts the `.ts` recording once it ends, following the options above it. |
+| Split into blocks of [10] minutes | Off, 10 | Only applies to live streams. Saves the recording as numbered blocks of about that many minutes (1 to 720), which join back with nothing missing or repeated (see below). |
 | Audio language | Original language | Picks the audio track in that language when a video has more than one, for example a YouTube video with dubbed audio. If a video has no track in that language, you get the original audio and the log says so. Also applies to Audio only. |
 | Burn in subtitles | Off, English | Draws the subtitles in that language into the picture, so they show in every player. This re-encodes the video (see below). If a video has no subtitles in that language, it's saved without them and the log says so. Not available with Audio only. |
 | Use auto-generated captions if needed | On | Only applies when burning in subtitles. Uses the site's automatic captions (on YouTube, also automatic translations) when there are no proper subtitles in that language. |
@@ -99,7 +100,7 @@ Re-encoding a long or high-resolution clip on the CPU takes a while, sometimes l
 
 ### Live streams
 
-Tick **Live stream** and three choices fold out under it. They line up with the option columns above, and their grey notes wrap to the width those options already take, so the window only gets taller: nothing above moves and the window doesn't get wider. ClipClaw then passes these to yt-dlp:
+Tick **Live stream** and four choices fold out under it. They line up with the option columns above, and their grey notes wrap to the width those options already take, so the window only gets taller: nothing above moves and the window doesn't get wider. ClipClaw then passes these to yt-dlp:
 
 | Choice | yt-dlp option |
 | --- | --- |
@@ -128,6 +129,21 @@ With **Convert with ffmpeg when it ends** ticked, ClipClaw converts the recordin
 | Neither | `-c copy` into an MP4 with `+faststart` |
 
 The recording is deleted once the converted file is in place. If the conversion fails or is cancelled, the recording stays.
+
+#### Blocks
+
+With **Split into blocks of [N] minutes** ticked, the recording is saved as `Title [id] 001.ts`, `Title [id] 002.ts` and so on, with ffmpeg's segment muxer. For 10-minute blocks:
+
+```
+ffmpeg -i pipe:0 -map 0:v? -map 0:a? -c copy -f segment -segment_time 600 -segment_start_number 1 "Title [id] %03d.ts"
+```
+
+Nothing is re-encoded. The segment muxer starts a new block at the first video keyframe once the time is up, so each block starts cleanly and runs a few seconds over or under (live streams send a keyframe every 2 to 4 seconds). Every packet goes into exactly one block and keeps the stream's own timestamps, so the blocks join back with nothing missing or repeated. `tests/test_live.py` checks that each block starts on a keyframe and that each block's first video and audio packet follows straight on from the last one of the block before.
+
+- **From now:** yt-dlp writes the recording to its output (`-o -`) instead of a file, and `_BlockSaver` in `downloader.py` passes it on to ffmpeg, so blocks are saved while the stream records. yt-dlp's messages go to stderr then, including its ffmpeg's progress (`-progress pipe:2`). ffmpeg starts once the first bytes arrive, when yt-dlp has written the stream's name (`--print-to-file "before_dl:%(title)S [%(id)S]"`, where `S` makes each part safe in a file name). Stop recording, a dropped connection and Cancel stop yt-dlp; ffmpeg then reads to the end and closes the last block properly.
+- **From the start:** recorded into one file as usual, then cut into blocks with the same command reading that file, and the file is deleted. YouTube sends the video and audio of these separately, and yt-dlp can only join them into a file, not into its output. If ffmpeg can't cut it, the recording is kept whole.
+
+A `%` in a title is doubled for the segment muxer. If blocks with that name are already in the folder, the new ones are called `Title [id] (2) 001.ts`. With **Convert with ffmpeg when it ends**, each block is converted on its own.
 
 On Twitch, paste the channel link. When the channel is offline, yt-dlp reports "The channel is not currently live" and `--wait-for-video` retries every 30 seconds. `--live-from-start` on Twitch downloads the broadcast's VOD while it's still being written, so it only works when the streamer saves past broadcasts. Otherwise yt-dlp warns and records from now. Other sites ignore `--live-from-start`.
 

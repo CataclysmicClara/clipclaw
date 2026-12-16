@@ -39,6 +39,7 @@ from .settings import (
     AUDIO_M4A,
     AUDIO_MP3,
     COOKIE_BROWSERS,
+    LIVE_SPLIT_MAX_MINUTES,
     QUALITY_BEST,
     QUALITY_MP4,
     VERTICAL_PILLARBOX,
@@ -324,16 +325,35 @@ class App:
             command=self._on_option_change,
         )
         convert_cb.grid(row=8, column=0, columnspan=3, sticky="w", padx=(22, 0), pady=(4, 0))
+        # "Split into blocks of [10] minutes", in a frame of its own so
+        # the box sits right after the words.
+        self.live_split_var = tk.BooleanVar(value=self.settings.live_split)
+        self.live_minutes_var = tk.StringVar(value=str(self.settings.live_split_minutes))
+        split_row = ttk.Frame(opt_box)
+        split_row.grid(row=9, column=0, columnspan=3, sticky="w", padx=(22, 0), pady=(4, 0))
+        ttk.Checkbutton(
+            split_row, text="Split into blocks of", variable=self.live_split_var,
+            command=self._on_option_change,
+        ).pack(side="left")
+        self.live_minutes_box = ttk.Spinbox(
+            split_row, from_=1, to=LIVE_SPLIT_MAX_MINUTES, increment=1, width=4,
+            textvariable=self.live_minutes_var, command=self._on_option_change,
+        )
+        self.live_minutes_box.pack(side="left", padx=(4, 4))
+        self.live_minutes_box.bind("<FocusOut>", lambda e: self._on_option_change())
+        self.live_minutes_box.bind("<Return>", lambda e: self._on_option_change())
+        ttk.Label(split_row, text="minutes").pack(side="left")
         live_note = ttk.Label(
             opt_box,
             text="Saved as MPEG-TS (.ts), which plays even if the recording stops early. Converting "
             "follows the options above: a 1080p50 MP4, an MP3 or M4A, or else an MP4 with the "
-            "streams copied as they are.",
+            "streams copied as they are. Blocks start on a keyframe, so they can run a few seconds "
+            "over or under, and they join back with nothing missing or repeated.",
             foreground=GREY,
             wraplength=1,
         )
-        live_note.grid(row=9, column=0, columnspan=3, sticky="w", padx=(22, 0), pady=(4, 0))
-        self.live_opts = [start_label, from_now, from_start, wait_cb, convert_cb, live_note]
+        live_note.grid(row=10, column=0, columnspan=3, sticky="w", padx=(22, 0), pady=(4, 0))
+        self.live_opts = [start_label, from_now, from_start, wait_cb, convert_cb, split_row, live_note]
         for w in self.live_opts:
             w.grid_remove()
         self.live_hint, self.live_note = live_hint, live_note
@@ -345,18 +365,18 @@ class App:
         # (see _fit_options), so opening it only makes the
         # window taller: it never gets wider and nothing above moves.
         adv_bar = ttk.Frame(opt_box)
-        adv_bar.grid(row=10, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        adv_bar.grid(row=11, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self.adv_btn = ttk.Button(adv_bar, command=self._toggle_advanced, width=24)
         self.adv_btn.pack(side="left")
         self.adv_summary = ttk.Label(adv_bar, foreground="#666")
         self.adv_summary.pack(side="left", padx=(10, 0))
         adv = ttk.Frame(opt_box)
-        adv.grid(row=11, column=0, columnspan=3, sticky="w")
+        adv.grid(row=12, column=0, columnspan=3, sticky="w")
         self.adv_frame = adv
         # Never hidden, no height: holds the Options box at the width
         # Advanced options needs, even while it's closed.
         self.adv_room = ttk.Frame(opt_box, width=1, height=1)
-        self.adv_room.grid(row=12, column=0, columnspan=3, sticky="w")
+        self.adv_room.grid(row=13, column=0, columnspan=3, sticky="w")
         # Any spare width goes to the last column, so the first two stay
         # as narrow as their own widgets.
         opt_box.columnconfigure(2, weight=1)
@@ -825,6 +845,7 @@ class App:
         enable([self.best_rb, self.mp4_rb], not audio and not self.convert_var.get())
         enable([self.mp3_rb, self.m4a_rb], audio)
         enable([self.section_cb], not live)
+        enable([self.live_minutes_box], self.live_split_var.get())
         enable([self.start_entry, self.end_entry], self.section_var.get() and not live)
         # "readonly" keeps the box a drop-down list when it's enabled.
         self.cookies_box.state(["!disabled", "readonly"] if self.cookies_on_var.get() else ["disabled"])
@@ -851,6 +872,16 @@ class App:
         self.settings.live_from_start = self.live_start_var.get() == LIVE_START
         self.settings.live_wait = self.live_wait_var.get()
         self.settings.live_convert = self.live_convert_var.get()
+        self.settings.live_split = self.live_split_var.get()
+        try:
+            minutes = int(self.live_minutes_var.get().strip())
+        except ValueError:
+            minutes = 0
+        if 1 <= minutes <= LIVE_SPLIT_MAX_MINUTES:
+            self.settings.live_split_minutes = minutes
+        elif self.live_minutes_var.get() != str(self.settings.live_split_minutes):
+            # Not a number of minutes ClipClaw can use: back to the last good one.
+            self.live_minutes_var.set(str(self.settings.live_split_minutes))
         try:
             settings_mod.save(self.settings)
         except OSError as exc:

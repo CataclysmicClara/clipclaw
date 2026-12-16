@@ -5,6 +5,7 @@ converted once the recording ends."""
 from __future__ import annotations
 
 import glob
+import io
 import json
 import os
 import re
@@ -274,6 +275,12 @@ def duration_file(paths_file: Path) -> Path:
     return paths_file.with_name("duration.txt")
 
 
+def name_file(paths_file: Path) -> Path:
+    """The recording's name without an extension, when it's saved in
+    blocks: "Title [id]"."""
+    return paths_file.with_name("name.txt")
+
+
 def language_file(paths_file: Path) -> Path:
     """The language of the audio yt-dlp picked, one line per video."""
     return paths_file.with_name("language.txt")
@@ -368,13 +375,20 @@ def build_ytdlp_command(
     cut_encoder: Optional["Encoder"] = None,
     subs_dir: Optional[Path] = None,
     live: bool = False,
+    to_stdout: bool = False,
 ) -> List[str]:
     """live: record a live stream (see the "Live streams" part of the
-    README). Sections and subtitles don't apply then."""
+    README). Sections and subtitles don't apply then.
+    to_stdout: with live, write the recording to yt-dlp's output for
+    ClipClaw to save in blocks (see Job._record). Everything else yt-dlp
+    and its ffmpeg say goes to stderr then, and the name the recording
+    would have had goes to name_file(paths_file)."""
     if live:
         section, subs_dir = None, None
+    to_stdout = to_stdout and live
     template = OUTPUT_TEMPLATE
-    ffmpeg_args = "-hide_banner -loglevel error -nostats -progress pipe:1"
+    # pipe:2 when the recording itself goes to stdout.
+    ffmpeg_args = f"-hide_banner -loglevel error -nostats -progress pipe:{2 if to_stdout else 1}"
     if section and cut_encoder:
         # An exact cut re-encodes the clip, and ffmpeg would pick x264 on
         # the CPU. These go after yt-dlp's own output options, so they
@@ -403,11 +417,12 @@ def build_ytdlp_command(
         "--print-to-file",
         "after_move:filepath",
         str(paths_file),
-        "-P",
-        str(dest_dir),
-        "-o",
-        template,
     ]
+    # yt-dlp warns that -P does nothing when writing to stdout.
+    cmd += ["-o", "-"] if to_stdout else ["-P", str(dest_dir), "-o", template]
+    if to_stdout:
+        # S makes each part safe in a file name, on Windows too.
+        cmd += ["--print-to-file", "before_dl:%(title)S [%(id)S]", str(name_file(paths_file))]
     lang = settings.audio_lang
 
     def fmt(formats: str) -> str:
@@ -874,6 +889,46 @@ def build_join_command(ffmpeg: Path, parts: List[Path], dst: Path) -> List[str]:
     return cmd + ["-c", "copy", "-progress", "pipe:1", "-nostats", str(dst)]
 
 
+def block_files(base: Path, ext: str) -> List[Path]:
+    """The blocks of a recording saved in blocks, in order:
+    "Title [id] 001.ts", "Title [id] 002.ts"..."""
+    found = []
+    for p in base.parent.glob(glob.escape(base.name) + " [0-9][0-9][0-9]*" + glob.escape(ext)):
+        number = p.name[len(base.name) + 1: -len(ext)]
+        if number.isdigit() and p.is_file():
+            found.append((int(number), p))
+    return [p for _, p in sorted(found)]
+
+
+def free_block_base(out_dir: Path, name: str) -> Path:
+    """out_dir/name, or "name (2)", "name (3)"... if blocks with that
+    name are already there, so a second recording never overwrites them."""
+    base, n = out_dir / name, 2
+    while any(out_dir.glob(glob.escape(base.name) + " [0-9][0-9][0-9]*")):
+        base, n = out_dir / f"{name} ({n})", n + 1
+    return base
+
+
+def build_segment_command(ffmpeg: Path, src: str, base: Path, ext: str, seconds: int) -> List[str]:
+    """Copy src into blocks of about `seconds` each, named after base:
+    "base 001.ts", "base 002.ts"... src is a file, or "pipe:0" to read
+    the recording as yt-dlp writes it.
+
+    ffmpeg's segment muxer starts each block on the first keyframe after
+    the time is up, so a block can run a few seconds over or under. Every
+    frame and every bit of audio goes into exactly one block, with the
+    stream's own timestamps, so the blocks join back with nothing missing
+    or repeated."""
+    # The segment muxer reads % in the name as a number to fill in.
+    pattern = str(base).replace("%", "%%") + " %03d" + ext
+    return [
+        str(ffmpeg), "-hide_banner", "-loglevel", "error", "-nostdin",
+        "-i", src, "-map", "0:v?", "-map", "0:a?", "-c", "copy",
+        "-f", "segment", "-segment_time", str(seconds), "-segment_start_number", "1",
+        "-progress", "pipe:1", "-nostats", pattern,
+    ]
+
+
 def _subs_tag(subs_lang: Optional[str]) -> str:
     return f" [{subs_lang} subs]" if subs_lang else ""
 
@@ -932,6 +987,131 @@ def _kill_tree(proc: subprocess.Popen) -> None:
         os.killpg(proc.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
         proc.kill()
+
+
+class _BlockSaver:
+    """Saves a live recording in blocks while it's recorded.
+
+    yt-dlp writes the recording to its output (see to_stdout in
+    build_ytdlp_command). A thread of its own passes it on to ffmpeg's
+    segment muxer, which cuts a new file every so often. ffmpeg only
+    starts once the first bytes arrive, when yt-dlp has said what the
+    stream is called. When yt-dlp ends, however it ends, ffmpeg reads
+    to the end and closes the last block properly.
+    """
+
+    def __init__(self, job: "Job", source, ytdlp: subprocess.Popen, out_dir: Path, name_path: Path,
+                 tmpdir: Path, seconds: int):
+        self.job = job
+        self.source = source
+        self.ytdlp = ytdlp
+        self.out_dir = out_dir
+        self.name_path = name_path
+        self.tmpdir = tmpdir
+        self.seconds = seconds
+        self.base: Optional[Path] = None
+        self.ext = ".ts"
+        self.error = ""
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def join(self) -> None:
+        self._thread.join()
+
+    @property
+    def files(self) -> List[Path]:
+        if self.base is None:
+            return []
+        return [p for p in block_files(self.base, self.ext) if p.stat().st_size > 0]
+
+    def _name(self) -> str:
+        try:
+            name = self.name_path.read_text(encoding="utf-8").strip().splitlines()[-1].strip()
+        except (OSError, IndexError):
+            name = ""
+        if not name:
+            return "Live recording"
+        # The same 150-byte limit on the title as OUTPUT_TEMPLATE.
+        title, sep, rest = name.rpartition(" [")
+        if sep and len(title.encode("utf-8")) > 150:
+            title = title.encode("utf-8")[:150].decode("utf-8", errors="ignore").rstrip()
+            name = title + sep + rest
+        return name
+
+    def _start(self, first: bytes) -> subprocess.Popen:
+        # MPEG-TS starts with its sync byte. Anything else (a stream that
+        # isn't live after all, say) goes into MKV, which takes any codec.
+        self.ext = ".ts" if first[:1] == b"G" else ".mkv"
+        self.base = free_block_base(self.out_dir, self._name())
+        minutes = self.seconds // 60
+        self.job.log(
+            f"Saving it in {minutes}-minute blocks: {self.base.name} 001{self.ext}, "
+            f"{self.base.name} 002{self.ext} and so on."
+        )
+        cmd = build_segment_command(self.job.tools.ffmpeg, "pipe:0", self.base, self.ext, self.seconds)
+        self._errors = open(self.tmpdir / "blocks.log", "w+b")
+        extra = {} if os.name == "nt" else {"start_new_session": True}
+        return subprocess.Popen(
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self._errors,
+            creationflags=_no_window(), **extra,
+        )
+
+    def _run(self) -> None:
+        seg: Optional[subprocess.Popen] = None
+        try:
+            while True:
+                chunk = self.source.read1(1 << 16)
+                if not chunk:
+                    break
+                if seg is None:
+                    try:
+                        seg = self._start(chunk)
+                    except OSError as exc:
+                        self.error = str(exc)
+                        break
+                try:
+                    assert seg.stdin is not None
+                    seg.stdin.write(chunk)
+                except OSError:
+                    self.error = "ffmpeg stopped"
+                    break
+        except OSError as exc:
+            self.error = str(exc)
+        finally:
+            if self.error:
+                # ffmpeg can't take any more: stop yt-dlp too, and read
+                # what it has left so it isn't stuck writing.
+                _kill_tree(self.ytdlp)
+                try:
+                    while self.source.read1(1 << 16):
+                        pass
+                except (OSError, ValueError):
+                    pass
+            if seg is not None:
+                self._close(seg)
+
+    def _close(self, seg: subprocess.Popen) -> None:
+        try:
+            assert seg.stdin is not None
+            seg.stdin.close()
+        except OSError:
+            pass
+        try:
+            seg.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            _kill_tree(seg)
+            seg.wait()
+        try:
+            self._errors.seek(0)
+            said = self._errors.read().decode("utf-8", errors="replace").strip()
+            self._errors.close()
+        except (OSError, ValueError):
+            said = ""
+        if seg.returncode != 0:
+            lines = [line for line in said.splitlines() if line.strip()]
+            self.error = " / ".join(lines[-3:]) or self.error or f"ffmpeg exited with code {seg.returncode}"
 
 
 # --------------------------------------------------------------------------
@@ -1011,7 +1191,8 @@ class Job:
         if proc:
             _kill_tree(proc)
 
-    def _popen(self, cmd: List[str], cwd: Optional[Path] = None) -> subprocess.Popen:
+    def _popen(self, cmd: List[str], cwd: Optional[Path] = None, binary: bool = False) -> subprocess.Popen:
+        """binary: stdout gives bytes, and stderr is a pipe of its own."""
         env = os.environ.copy()
         # Make the managed binaries findable even if a flag misses one.
         env["PATH"] = str(self.tools.ffmpeg.parent) + os.pathsep + env.get("PATH", "")
@@ -1020,18 +1201,16 @@ class Job:
         with self._lock:
             if self._cancel.is_set():
                 raise Cancelled()
+            text = {} if binary else {"text": True, "encoding": "utf-8", "errors": "replace", "bufsize": 1}
             proc = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
+                stderr=subprocess.PIPE if binary else subprocess.STDOUT,
                 stdin=subprocess.DEVNULL,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
                 env=env,
                 cwd=str(cwd) if cwd else None,
                 creationflags=_no_window(),
+                **text,
                 **extra,
             )
             self._proc = proc
@@ -1152,6 +1331,9 @@ class Job:
             tmpdir = Path(tmp)
             recorded = self._record(url, out_dir, tmpdir / "files.txt")
             self._check_audio_language(tmpdir / "files.txt")
+            if self._block_seconds() and self.settings.live_from_start:
+                # Recorded whole (see _record): cut it up now.
+                recorded = [b for f in recorded for b in self._split_recording(f)]
             if not self.settings.live_convert:
                 return recorded
             results = []
@@ -1169,21 +1351,70 @@ class Job:
                     results.append(src)
             return results
 
+    def _block_seconds(self) -> int:
+        """How long each block is, or 0 to keep the recording whole."""
+        s = self.settings
+        return s.live_split_minutes * 60 if s.live_split else 0
+
+    def _split_recording(self, src: Path) -> List[Path]:
+        """Cut a finished recording into blocks, then delete it. If ffmpeg
+        can't, the recording is kept whole."""
+        seconds = self._block_seconds()
+        base = free_block_base(src.parent, src.stem)
+        self.log(f"Cutting the recording into {seconds // 60}-minute blocks.")
+        info = probe_container(self.tools.ffprobe, src)
+        cmd = build_segment_command(self.tools.ffmpeg, str(src), base, src.suffix, seconds)
+        try:
+            error = self._run_ffmpeg(cmd, base.with_name(base.name + " 001" + src.suffix), "Cutting into blocks",
+                                     info.duration if info else 0.0)
+        except Cancelled:
+            for b in block_files(base, src.suffix):
+                b.unlink(missing_ok=True)
+            self.log(f"Kept the recording: {src}")
+            raise
+        blocks = block_files(base, src.suffix)
+        if error or not blocks:
+            for b in blocks:
+                b.unlink(missing_ok=True)
+            self.log(f"Couldn't cut the recording into blocks ({error or 'no blocks'}). It's kept as {src.name}.")
+            return [src]
+        src.unlink(missing_ok=True)
+        self.log(f"Saved {len(blocks)} block{'s' if len(blocks) != 1 else ''}.")
+        return blocks
+
     def _set_recording(self, on: bool) -> None:
         with self._lock:
             self._recording = on
         self._on_recording(on)
 
     def _record(self, url: str, out_dir: Path, paths_file: Path) -> List[Path]:
-        cmd = build_ytdlp_command(self.tools, url, self.settings, out_dir, paths_file, live=True)
+        """Record url into out_dir. With blocks ticked, the recording is
+        saved in blocks as it comes in (_BlockSaver). Not when recording
+        from the start: YouTube sends the video and audio of those
+        separately, and yt-dlp can only join them into a file, so the
+        recording is cut into blocks once it ends (_split_recording)."""
+        seconds = 0 if self.settings.live_from_start else self._block_seconds()
+        cmd = build_ytdlp_command(
+            self.tools, url, self.settings, out_dir, paths_file, live=True, to_stdout=bool(seconds)
+        )
         self.log(f"Recording {url}")
         if self.settings.live_wait:
             self.log(f"If the stream hasn't started, ClipClaw checks again every {LIVE_WAIT_SECONDS} seconds.")
         self._set_recording(True)
         destinations: List[Path] = []
         last_error = ""
+        saver: Optional[_BlockSaver] = None
         try:
-            proc = self._popen(cmd)
+            proc = self._popen(cmd, binary=bool(seconds))
+            if seconds:
+                saver = _BlockSaver(self, proc.stdout, proc, out_dir, name_file(paths_file),
+                                    paths_file.parent, seconds)
+                saver.start()
+                # yt-dlp's messages, as text. Like text=True, a \r ends
+                # a line too.
+                lines = io.TextIOWrapper(proc.stderr, encoding="utf-8", errors="replace")
+            else:
+                lines = proc.stdout
             state = FfmpegProgress()
             # While waiting for a stream, yt-dlp looks the link up again
             # every 30 seconds. Hold those lines back, and drop them when
@@ -1191,8 +1422,8 @@ class Job:
             # fill the log with the same few lines.
             held: List[str] = []
             waiting = False
-            assert proc.stdout is not None
-            for line in proc.stdout:
+            assert lines is not None
+            for line in lines:
                 if self._cancel.is_set():
                     break
                 line = line.rstrip()
@@ -1230,7 +1461,7 @@ class Job:
                     self.progress(recording_status(number(fields[4]), number(fields[3])), None)
                     continue
                 d = DESTINATION_RE.match(line)
-                if d:
+                if d and not saver:
                     destinations.append(Path(d["p"].strip()))
                 if line.startswith("ERROR:"):
                     last_error = line
@@ -1243,20 +1474,31 @@ class Job:
                     self.log(h)
                 held = []
                 waiting = False
-                self.log(line)
+                if not (d and saver):  # "Destination: -": _BlockSaver names the blocks
+                    self.log(line)
             self._finish(proc)
+            if saver:
+                saver.join()
         finally:
             self._set_recording(False)
 
         stopped, cancelled = self._stop.is_set(), self._cancel.is_set()
         finished = proc.returncode == 0 and not (stopped or cancelled)
-        reported: List[Path] = []
-        if finished:
-            try:
-                reported = [Path(p) for p in paths_file.read_text(encoding="utf-8").splitlines() if p.strip()]
-            except OSError:
-                pass
-        files = self._collect_recording(destinations, reported, join=not cancelled)
+        if saver:
+            files = saver.files
+            if saver.error:
+                self.log(f"Couldn't save the recording in blocks ({saver.error}).")
+                last_error = last_error or saver.error
+            if files:
+                self.log(f"Saved {len(files)} block{'s' if len(files) != 1 else ''}.")
+        else:
+            reported: List[Path] = []
+            if finished:
+                try:
+                    reported = [Path(p) for p in paths_file.read_text(encoding="utf-8").splitlines() if p.strip()]
+                except OSError:
+                    pass
+            files = self._collect_recording(destinations, reported, join=not cancelled)
         if cancelled:
             for f in files:
                 self.log(f"Kept the recording: {f}")

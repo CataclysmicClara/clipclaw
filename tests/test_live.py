@@ -275,3 +275,224 @@ def test_live_stream_rows_only_make_the_window_taller(tmp_path, monkeypatch):
             assert layout() == (width, places)
         finally:
             root.destroy()
+
+
+# ---------------------------------------------------------------- blocks
+
+needs_ffmpeg = pytest.mark.skipif(
+    not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs ffmpeg"
+)
+
+
+def test_blocks_send_the_recording_to_clipclaw(tmp_path):
+    s = Settings(output_dir=str(tmp_path), live_split=True)
+    cmd = build_ytdlp_command(TOOLS, "https://example.com/live", s, tmp_path, tmp_path / "files.txt",
+                              live=True, to_stdout=True)
+    assert cmd[cmd.index("-o") + 1] == "-"
+    assert "-P" not in cmd  # yt-dlp warns that it does nothing then
+    # ffmpeg's progress can't go to stdout: that's the recording.
+    assert any("-progress pipe:2" in a for a in cmd)
+    i = cmd.index("before_dl:%(title)S [%(id)S]")
+    assert cmd[i + 1] == str(tmp_path / "name.txt")
+    assert "--hls-use-mpegts" in cmd and "--fixup" in cmd
+    # Without blocks, nothing changes.
+    plain = build_ytdlp_command(TOOLS, "https://example.com/live", s, tmp_path, tmp_path / "files.txt",
+                                live=True)
+    assert plain[plain.index("-o") + 1] == downloader.OUTPUT_TEMPLATE
+    assert not any("pipe:2" in a for a in plain)
+
+
+def test_block_minutes_setting():
+    assert (Settings().live_split, Settings().live_split_minutes) == (False, 10)
+    assert Settings(live_split_minutes=0).live_split_minutes == 10
+    assert Settings(live_split_minutes=721).live_split_minutes == 10
+    assert Settings(live_split_minutes=720).live_split_minutes == 720
+
+
+def test_block_names(tmp_path):
+    base = tmp_path / "Show [abc]"
+    for n in ("001", "002", "010", "1000"):
+        (tmp_path / f"Show [abc] {n}.ts").write_bytes(b"x")
+    (tmp_path / "Show [abc] notes.ts").write_bytes(b"x")
+    assert [p.name for p in downloader.block_files(base, ".ts")] == [
+        "Show [abc] 001.ts", "Show [abc] 002.ts", "Show [abc] 010.ts", "Show [abc] 1000.ts",
+    ]
+    # A second recording of the same stream never overwrites the first.
+    assert downloader.free_block_base(tmp_path, "Show [abc]") == tmp_path / "Show [abc] (2)"
+    assert downloader.free_block_base(tmp_path, "Other [xyz]") == tmp_path / "Other [xyz]"
+    # % in a name is a number to fill in for ffmpeg, so it's doubled.
+    cmd = downloader.build_segment_command(Path("ffmpeg"), "pipe:0", tmp_path / "100% [x]", ".ts", 600)
+    assert cmd[-1] == str(tmp_path / "100%% [x]") + " %03d.ts"
+    assert cmd[cmd.index("-segment_time") + 1] == "600"
+    assert cmd[cmd.index("-c") + 1] == "copy"
+
+
+def _make_stream(path, seconds=12):
+    """An MPEG-TS stream with a keyframe every second, like a live stream."""
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y",
+         "-f", "lavfi", "-i", "testsrc=size=160x90:rate=25",
+         "-f", "lavfi", "-i", "sine=sample_rate=48000",
+         "-t", str(seconds), "-c:v", "libx264", "-preset", "ultrafast", "-g", "25", "-sc_threshold", "0",
+         "-c:a", "aac", "-f", "mpegts", str(path)],
+        check=True,
+    )
+
+
+def _packets(path, stream):
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", stream,
+         "-show_entries", "packet=pts,duration,flags", "-of", "csv=p=0", str(path)],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    return [line.split(",") for line in out.split() if line]
+
+
+def _check_blocks_join(blocks, source):
+    """Every packet of source is in exactly one block, in order, and each
+    block starts with a keyframe."""
+    for stream in ("v", "a"):
+        joined = []
+        for b in blocks:
+            packets = _packets(b, stream)
+            assert packets, (b, stream)
+            if stream == "v":
+                assert "K" in packets[0][2], f"{b.name} doesn't start on a keyframe"
+            if joined:
+                last_pts, last_duration = int(joined[-1][0]), int(joined[-1][1])
+                assert int(packets[0][0]) == last_pts + last_duration, f"gap or overlap before {b.name}"
+            joined += packets
+        assert len(joined) == len(_packets(source, stream))
+
+
+# A stand-in for yt-dlp writing a recording to its output: it says what
+# the stream is called, then sends a TS file in pieces. With ARGV[3] ==
+# "end" it stops at the end of the file, otherwise it waits to be stopped.
+STREAMER = r"""
+import sys, time
+src, name_file, mode = sys.argv[1], sys.argv[2], sys.argv[3]
+open(name_file, "w", encoding="utf-8").write("Stream 100% [abc]\n")
+print("[info] abc: Downloading 1 format(s): 0", file=sys.stderr, flush=True)
+print("[download] Destination: -", file=sys.stderr, flush=True)
+data = open(src, "rb").read()
+for i in range(0, len(data), 188 * 200):
+    sys.stdout.buffer.write(data[i:i + 188 * 200])
+    sys.stdout.buffer.flush()
+print("out_time_us=12000000", file=sys.stderr, flush=True)
+print("total_size=%d" % len(data), file=sys.stderr, flush=True)
+print("progress=continue", file=sys.stderr, flush=True)
+if mode == "end":
+    sys.exit(0)
+while True:
+    time.sleep(0.2)
+"""
+
+
+def _block_job(tmp_path, monkeypatch, mode, **settings):
+    ffmpeg, ffprobe = Path(shutil.which("ffmpeg")), Path(shutil.which("ffprobe"))
+    source = tmp_path / "source.ts"
+    _make_stream(source)
+    out = tmp_path / "out"
+    out.mkdir()
+
+    def command(tools, url, s, dest, paths_file, **kw):
+        assert kw.get("to_stdout")
+        return [sys.executable, "-c", STREAMER, str(source), str(downloader.name_file(paths_file)), mode]
+
+    monkeypatch.setattr(downloader, "build_ytdlp_command", command)
+    logs, progress = [], []
+    job = Job(Tools(FAKE, ffmpeg, ffprobe),
+              Settings(output_dir=str(out), live_split=True, live_split_minutes=1, **settings),
+              log=logs.append, progress=lambda label, pct: progress.append(label), live=True)
+    # Blocks of 4 seconds, so the 12-second stream makes three.
+    monkeypatch.setattr(job, "_block_seconds", lambda: 4)
+    return job, source, out, logs, progress
+
+
+@needs_ffmpeg
+def test_blocks_are_saved_while_recording(tmp_path, monkeypatch):
+    job, source, out, logs, progress = _block_job(tmp_path, monkeypatch, "end")
+    files = job.run("https://example.com/live")
+    assert [f.name for f in files] == ["Stream 100% [abc] 001.ts", "Stream 100% [abc] 002.ts",
+                                       "Stream 100% [abc] 003.ts"]
+    assert sorted(p.name for p in out.iterdir()) == [f.name for f in files]
+    _check_blocks_join(files, source)
+    assert "Saved 3 blocks." in logs
+    assert not any("Destination: -" in line for line in logs)
+    assert "Recording  0:12  " in progress[-1]
+
+
+@needs_ffmpeg
+def test_stop_recording_keeps_the_blocks(tmp_path, monkeypatch):
+    job, source, out, logs, _ = _block_job(tmp_path, monkeypatch, "run")
+    t, result = _run_in_thread(job)
+    _wait_for(lambda: any(p.name.endswith("003.ts") for p in out.iterdir()))
+    time.sleep(0.5)
+    job.stop_recording()
+    t.join(30)
+    files = result.get("files")
+    assert files and len(files) == 3, result
+    _check_blocks_join(files, source)
+    assert logs[-1] == "Stopped recording."
+
+
+@needs_ffmpeg
+def test_blocks_are_converted_one_by_one(tmp_path, monkeypatch):
+    job, source, out, logs, _ = _block_job(
+        tmp_path, monkeypatch, "end", live_convert=True, convert_1080p50=False,
+    )
+    files = job.run("https://example.com/live")
+    assert [f.name for f in files] == [f"Stream 100% [abc] 00{n}.mp4" for n in (1, 2, 3)]
+    assert sorted(p.name for p in out.iterdir()) == [f.name for f in files]
+
+
+@needs_ffmpeg
+def test_recording_from_the_start_is_cut_into_blocks_when_it_ends(tmp_path):
+    ffmpeg, ffprobe = Path(shutil.which("ffmpeg")), Path(shutil.which("ffprobe"))
+    source = tmp_path / "source.ts"
+    _make_stream(source)
+    rec = tmp_path / "Show [abc].ts"
+    shutil.copy(source, rec)
+    logs = []
+    job = Job(Tools(FAKE, ffmpeg, ffprobe),
+              Settings(output_dir=str(tmp_path), live_split=True, live_from_start=True),
+              log=logs.append, progress=lambda *a: None, live=True)
+    job._block_seconds = lambda: 4
+    blocks = job._split_recording(rec)
+    assert [b.name for b in blocks] == [f"Show [abc] 00{n}.ts" for n in (1, 2, 3)]
+    assert not rec.exists()
+    _check_blocks_join(blocks, source)
+    # ffmpeg can't read it: the recording is kept whole.
+    bad = tmp_path / "Bad [xyz].ts"
+    bad.write_bytes(b"not a video")
+    assert job._split_recording(bad) == [bad]
+    assert bad.exists() and not list(tmp_path.glob("Bad [[]xyz[]] 0*"))
+    assert logs[-1].startswith("Couldn't cut the recording into blocks")
+
+
+def test_block_minutes_box(tmp_path, monkeypatch):
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("CLIPCLAW_CONFIG_DIR", str(tmp_path))
+    from clipclaw import gui, settings as settings_mod
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display")
+    try:
+        app = gui.App(root)
+        assert app.live_minutes_box.instate(["disabled"])
+        app.live_split_var.set(True)
+        app.live_minutes_var.set("30")
+        app._on_option_change()
+        assert app.live_minutes_box.instate(["!disabled"])
+        saved = settings_mod.load()
+        assert (saved.live_split, saved.live_split_minutes) == (True, 30)
+        # Not a number of minutes it can use: back to the last good one.
+        for bad in ("", "abc", "0", "721"):
+            app.live_minutes_var.set(bad)
+            app._on_option_change()
+            assert app.live_minutes_var.get() == "30"
+        assert settings_mod.load().live_split_minutes == 30
+    finally:
+        root.destroy()
