@@ -1,5 +1,5 @@
 <!--
-This guide is bundled with ClipClaw and opens from the Help button.
+This guide is bundled with ClipClaw and opens from the Guide button.
 When you add or rename an option, describe it here using the exact label
 from the window: tests/test_guide.py fails if a label is missing.
 To refresh the pictures, run: python scripts/screenshots.py
@@ -7,7 +7,7 @@ To refresh the pictures, run: python scripts/screenshots.py
 
 # ClipClaw user guide
 
-ClipClaw downloads videos from YouTube and the other sites yt-dlp supports. You paste links, pick a folder and press Download. This guide explains every button and option. Press **Help** at the top right of the window to open it inside ClipClaw at any time. It works offline, and the list on the left jumps to any section.
+ClipClaw downloads videos from YouTube and the other sites yt-dlp supports. You paste links, pick a folder and press Download. This guide explains every button and option. Press **Guide** at the top right of the window to open it inside ClipClaw at any time. It works offline, and the list on the left jumps to any section.
 
 ## Downloading step by step
 
@@ -270,7 +270,7 @@ The first time you open ClipClaw it downloads about 150 MB of helper tools: yt-d
 
 Once everything is installed, the status line changes to "Ready" and the Download button turns blue. Later launches only check for updates, which takes a few seconds.
 
-![Ready: the Download button is blue, and Help and Check for updates sit at the top right](screenshots/ready.png)
+![Ready: the Download button is blue, and Check for updates and Guide sit at the top right](screenshots/ready.png)
 
 The tools go in your user folder, so they never touch the rest of the system:
 
@@ -325,7 +325,7 @@ The ClipClaw line works the same way. It can also say "0.2.6 available" in amber
 
 ### Check for updates
 
-Press **Check for updates** at the top right of the window, next to **Help**, to run the whole check again without restarting. It checks the four tools and ClipClaw at the same time. The button is greyed out while a download or another check is running.
+Press **Check for updates** at the top right of the window, next to **Guide**, to run the whole check again without restarting. It checks the four tools and ClipClaw at the same time. The button is greyed out while a download or another check is running.
 
 If you press it and ClipClaw is already the newest version, the log says so, for example "ClipClaw 0.2.5 is the newest version."
 
@@ -380,9 +380,9 @@ Every tool comes from its official release page over HTTPS and is checked agains
 
 ## Opening this guide
 
-Press **Help** at the top right of the main window. The guide opens in its own window, with every section listed on the left. Click a section to jump to it. Press Escape or close the window when you're done. Pressing **Help** again brings the same window back to the front.
+Press **Guide** at the top right of the main window. The guide opens in its own window, with every section listed on the left. Click a section to jump to it. Press Escape or close the window when you're done. Pressing **Guide** again brings the same window back to the front.
 
-![This guide in ClipClaw's Help window](screenshots/help.png)
+![This guide in its own window, opened with the Guide button](screenshots/guide-window.png)
 
 ## About the screenshots
 

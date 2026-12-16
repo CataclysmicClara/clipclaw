@@ -34,7 +34,7 @@ The first launch downloads about 150 MB of tools, so give it a minute. Later lau
 2. Pick a folder to save to.
 3. Choose your options and press **Download**.
 
-Press **Help** at the top right of the window for the full user guide, with a picture of every option. You can also read it here: [docs/guide/guide.md](docs/guide/guide.md).
+Press **Guide** at the top right of the window for the full user guide, with a picture of every option. You can also read it here: [docs/guide/guide.md](docs/guide/guide.md).
 
 The list of tools and their versions is hidden behind **Show tools and versions**. While it's hidden, a red flag next to the button names any tool that's missing, and an amber flag names one that couldn't update or a newer ClipClaw.
 
@@ -194,7 +194,7 @@ python tests/smoke.py   # downloads the real tools and converts a test clip
 
 ### The user guide
 
-The guide in [docs/guide](docs/guide) ships inside the package and opens from the **Help** button. When you add, rename or remove an option, update the guide in the same pull request. `tests/test_guide.py` fails if a button, tick box or choice in the window isn't named in the guide, or if a picture it points to is missing.
+The guide in [docs/guide](docs/guide) ships inside the package and opens from the **Guide** button. When you add, rename or remove an option, update the guide in the same pull request. `tests/test_guide.py` fails if a button, tick box or choice in the window isn't named in the guide, or if a picture it points to is missing.
 
 To retake every screenshot after a layout change (Linux, needs Xvfb and Pillow):
 

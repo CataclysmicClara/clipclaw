@@ -216,9 +216,9 @@ class Shots:
         self.links(app, [URL])
         self.save(name, self.root)
 
-    def shot_help(self, name):
+    def shot_guide_window(self, name):
         self.root, app = self.window()
-        app.open_help()
+        app.open_guide()
         self.pump(600)
         win = self.gui.guide._open[id(self.root)].win
         self.save(name, win)

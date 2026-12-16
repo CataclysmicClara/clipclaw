@@ -58,7 +58,7 @@ def mentioned(label: str, words: str) -> bool:
 def test_finds_the_window_labels():
     labels = window_labels()
     # A sanity check that the scan still works after gui.py changes.
-    for expected in ("Help", "Check for updates", "Convert to 1080p50 (MP4)", "Show tools and versions"):
+    for expected in ("Guide", "Check for updates", "Convert to 1080p50 (MP4)", "Show tools and versions"):
         assert expected in labels
     assert len(labels) > 30
 

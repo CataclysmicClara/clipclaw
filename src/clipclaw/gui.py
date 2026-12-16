@@ -151,7 +151,7 @@ class App:
         main.columnconfigure(0, weight=1)
 
         # Top bar: the Tools section's button and flags, Check for updates
-        # and Help. The list of tools is tucked away until it's opened.
+        # and Guide. The list of tools is tucked away until it's opened.
         top = ttk.Frame(main)
         top.grid(row=0, column=0, sticky="ew", padx=10, pady=(0, 4))
         top.columnconfigure(1, weight=1)
@@ -168,8 +168,8 @@ class App:
         self.tools_flag_amber.pack(side="left")
         self.update_btn = ttk.Button(top, text="Check for updates", command=self.check_all_updates)
         self.update_btn.grid(row=0, column=2, sticky="e", padx=(6, 0))
-        self.help_btn = ttk.Button(top, text="Help", command=self.open_help)
-        self.help_btn.grid(row=0, column=3, sticky="e", padx=(6, 0))
+        self.guide_btn = ttk.Button(top, text="Guide", command=self.open_guide)
+        self.guide_btn.grid(row=0, column=3, sticky="e", padx=(6, 0))
 
         tools_box = ttk.LabelFrame(main, text="Tools", padding=8)
         tools_box.grid(row=1, column=0, sticky="ew", **pad)
@@ -535,7 +535,7 @@ class App:
             on.append("only part of the video")
         self.adv_summary.configure(text="On: " + ", ".join(on) if on else "")
 
-    def open_help(self) -> None:
+    def open_guide(self) -> None:
         guide.open_guide(self.root)
 
     def _make_download_button(self, parent: tk.Widget) -> ttk.Button:
