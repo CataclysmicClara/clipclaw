@@ -1,0 +1,68 @@
+name: Screenshots
+
+# Retakes the user guide's screenshots after the app or the guide changes
+# on main, and opens a pull request when any picture is different. The
+# pictures use example data, so nothing here goes online except pip.
+#
+# One-time setup for the pull request: Settings > Actions > General >
+# Workflow permissions > tick "Allow GitHub Actions to create and approve
+# pull requests". Without it, the new pictures are still uploaded as the
+# "guide-screenshots" artifact of the run.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/clipclaw/**"
+      - "docs/guide/**"
+      - "scripts/screenshots.py"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: screenshots
+  cancel-in-progress: true
+
+jobs:
+  retake:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the tags, so the pictures show the released version
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install Xvfb and fonts
+        run: sudo apt-get update && sudo apt-get install -y xvfb fonts-dejavu-core
+      - run: python -m pip install -e . pillow
+      - name: Retake the screenshots
+        run: python scripts/screenshots.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: guide-screenshots
+          path: docs/guide/screenshots/
+      - name: Open a pull request if any picture changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- docs/guide/screenshots; then
+            echo "The screenshots are up to date."
+            exit 0
+          fi
+          branch=screenshots/update
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add docs/guide/screenshots
+          git commit -m "Retake the user guide screenshots"
+          git push --force origin "$branch"
+          if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --head "$branch" --base main \
+              --title "Retake the user guide screenshots" \
+              --body "The Screenshots workflow retook the guide's pictures after ${GITHUB_SHA::7} and some of them changed. Check that they match the window, then merge." \
+              || echo "::warning title=No pull request::Couldn't open the pull request. Allow GitHub Actions to create pull requests in the repository settings, or download the guide-screenshots artifact."
+          fi
