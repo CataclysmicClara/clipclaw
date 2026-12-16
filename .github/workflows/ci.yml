@@ -135,14 +135,37 @@ jobs:
         with:
           name: dist
           path: dist/
-      # The publish workflow downloads this artifact by name into dist/.
-      # It only runs on a release, so check the same step here first.
+          # A re-run replaces the earlier attempt's artifact, so the check
+          # below can't pick up a stale copy.
+          overwrite: true
+      - name: Record the file hashes for the download check
+        id: hashes
+        run: |
+          {
+            echo "sha256<<EOF"
+            cd dist && sha256sum * | sort
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+    outputs:
+      sha256: ${{ steps.hashes.outputs.sha256 }}
+
+  # The publish workflow downloads the dist artifact by name in a second job.
+  # This job checks that same step, set up the same way. It must stay a
+  # separate job: GitHub's artifact list lags behind an upload, so a download
+  # in the same job as the upload often failed with "Artifact not found" on
+  # the first run and passed on a re-run (by finding the first run's copy).
+  build-download-check:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: downloaded/
       - name: Check the download matches what publish expects
+        env:
+          EXPECTED: ${{ needs.build.outputs.sha256 }}
         run: |
           ls -l downloaded/
           ls downloaded/*.whl downloaded/*.tar.gz
-          diff <(cd dist && sha256sum * | sort) <(cd downloaded && sha256sum * | sort)
+          diff <(printf '%s\n' "$EXPECTED") <(cd downloaded && sha256sum * | sort)
