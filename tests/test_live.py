@@ -686,7 +686,8 @@ def test_concat_list_quotes_names(tmp_path):
     listfile = tmp_path / "list.txt"
     downloader.write_concat_list([(tmp_path / "it's 001.mp4", 4.0), (tmp_path / "b 002.mp4", None)], listfile)
     assert listfile.read_text(encoding="utf-8").splitlines() == [
-        f"file '{tmp_path}/it'\\''s 001.mp4'", "duration 4.000000", f"file '{tmp_path}/b 002.mp4'"]
+        "file '" + str(tmp_path.resolve() / "it") + "'\\''s 001.mp4'", "duration 4.000000",
+        "file '" + str(tmp_path.resolve() / "b 002.mp4") + "'"]
 
 
 @needs_ffmpeg
