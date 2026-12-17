@@ -341,7 +341,7 @@ The tools go in your user folder, so they never touch the rest of the system:
 
 ## Keeping tools up to date
 
-Every time you open ClipClaw, it checks itself and its four helper tools for a new version and installs any tool update on its own. You don't have to do anything.
+Every time you open ClipClaw, it first checks for a new version of itself, then checks its four helper tools and installs any tool update on its own. You don't have to do anything unless a new ClipClaw is out (see [Updating ClipClaw itself](#updating-clipclaw-itself)).
 
 ### Show tools and versions
 
@@ -372,6 +372,7 @@ Each line in the Tools box shows the installed version and a short status in bra
 
 | Status | Colour | What it means |
 |---|---|---|
+| Waiting... | Grey | ClipClaw is checking for a new version of itself first, or waiting for you to answer the "ClipClaw update" window. |
 | Checking... | Grey | The check is still running. |
 | Up to date | Green | You have the newest version. |
 | Installed or Updated | Green | ClipClaw just downloaded a new copy. |
@@ -384,16 +385,18 @@ The ClipClaw line works the same way. It can also say "0.2.6 available" in amber
 
 ### Check for updates
 
-Press **Check for updates** at the top right of the window, next to **Guide**, to run the whole check again without restarting. It checks the four tools and ClipClaw at the same time. The button is greyed out while a download or another check is running.
+Press **Check for updates** at the top right of the window, next to **Guide**, to run the whole check again without restarting. It checks ClipClaw first, then the four tools, the same way it does when it opens. The button is greyed out while a download or another check is running.
 
 If you press it and ClipClaw is already the newest version, the log says so, for example "ClipClaw 0.2.5 is the newest version."
 
 ### Updating ClipClaw itself
 
-When a newer ClipClaw is out, a small window called "ClipClaw update" opens. It waits until the tool check or any running download has finished, so it never interrupts you.
+When a newer ClipClaw is out, a small window called "ClipClaw update" opens as soon as ClipClaw finds it. The tools aren't checked until you pick **Update** or **Stay on**, so a tool download never gets cut short by ClipClaw restarting. The tool lines say "Waiting..." and the buttons stay grey until you choose.
 
 - **Update** installs the new version. On Windows, ClipClaw closes and the installer runs again in a new window. It only reinstalls ClipClaw and skips the other steps. On macOS and Linux, ClipClaw upgrades itself with pip, then asks "Restart now to use it?"
-- **Stay on 0.2.5** (or whatever version you have) closes the window. You'll be asked again next time you open the app.
+- **Stay on 0.2.5** (or whatever version you have) closes the window and goes on to check the tools. Closing the window with its X or pressing Esc does the same. You'll be asked again next time you open the app.
+
+If the ClipClaw update fails, or you choose not to restart yet, ClipClaw goes on to check the tools.
 
 ![The ClipClaw update window with Update and Stay on buttons (example version)](screenshots/update-offer.png)
 
