@@ -57,6 +57,9 @@ class Settings:
     # Save each block as an MP4 (the streams copied, not re-encoded),
     # which editors like EDIUS read more readily than MPEG-TS.
     live_mp4: bool = True
+    # Once the blocks are finished (and converted), copy them into one
+    # more file as well, without re-encoding. The blocks are kept.
+    live_join: bool = False
     # Advanced options open or closed in the window.
     show_advanced: bool = False
     # The list of tools and their versions open or closed.

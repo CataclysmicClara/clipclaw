@@ -127,3 +127,20 @@ def test_tools_list_moves_nothing_sideways(window, scaling):
     app._show_tools_box(True)
     assert root.winfo_reqwidth() <= asked
     assert _layout(root, app)[:2] == (width, xs)
+
+
+@pytest.mark.parametrize("scaling", SCALINGS)
+def test_every_live_stream_row_fits_the_width_already_there(window, scaling):
+    """Each row of the Live stream section, the join box included, fits
+    inside the Options box as it is with the section closed."""
+    root, app = window(scaling)
+    app._show_advanced(False)
+    root.update()
+    width = app.opt_box.winfo_width()
+    app.live_var.set(True)
+    app._toggle_live()
+    root.update()
+    assert app.opt_box.winfo_width() == width
+    left = app.opt_box.winfo_rootx()
+    for w in app.live_opts:
+        assert w.winfo_rootx() - left + w.winfo_width() <= width, w

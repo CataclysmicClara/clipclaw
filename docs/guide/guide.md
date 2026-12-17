@@ -35,6 +35,7 @@ Each file is named after the video's title, followed by the site's video ID in s
 | Live stream | `My stream 2026-12-16 21_04 [abc123].ts` |
 | Live stream, converted when it ends | `My stream 2026-12-16 21_04 [abc123] [1080p50].mp4` |
 | Live stream in blocks | `My stream 2026-12-16 21_04 [abc123] 001.mp4`, `... 002.mp4` and so on (`.ts` with Save the blocks as MP4 unticked) |
+| Live stream in blocks, joined when it ends | The blocks, plus `My stream 2026-12-16 21_04 [abc123].mp4` |
 | A block that isn't finished yet | `My stream 2026-12-16 21_04 [abc123] 003.part.ts` |
 
 While a download runs, ClipClaw works in a hidden folder named `.clipclaw-...` inside your Save to folder. It deletes that folder when it's done, or when you cancel or close the app. A live stream is the exception: it's recorded straight into the Save to folder, so you never lose it (see Live stream below).
@@ -127,15 +128,33 @@ The recording is deleted once the converted file is saved. If the conversion fai
 
 **Save the blocks as MP4** is on unless you untick it. It shows under Split into blocks of, and it's grey until you tick that. Each block is copied into an MP4, not re-encoded, so it takes a second or two and the picture and sound are exactly what the stream sent. Editing programs like EDIUS and Grass Valley Stratus read MP4 more readily than MPEG-TS, and each block's timestamps start at 0. Untick it to keep the blocks as `.ts`. They still join exactly.
 
+**Also join the blocks into one file when it ends** is off unless you tick it. It shows under Save the blocks as MP4, and it's grey until you tick Split into blocks of. Once the recording ends and every block is finished, ffmpeg copies the blocks one after the other into one more file, named like the blocks without the number: `My stream 2026-12-16 21_04 [abc123].mp4`. You keep the blocks as well.
+
+- Nothing is re-encoded, so it takes about as long as copying the files, and the joined file is exact: every picture and every bit of sound, at the same times as in the blocks, with nothing missing or repeated at the joins.
+- It needs as much free space again as the blocks take, since it's a second copy.
+- `.ts` blocks are joined into an MP4, so Convert leftover recordings never mistakes the joined file for a recording that stopped partway. A stream in a format MP4 can't hold is joined into an MKV instead.
+- With **Convert with ffmpeg when it ends** also ticked, the blocks are joined first, and then the joined file is converted the same way as the blocks. So a 1080p50 conversion runs twice, once block by block and once for the joined file, and takes about twice as long. The joined file is still exact, because it's converted in one go.
+- If the recording made only one block, there's nothing to join. If the blocks can't be joined, the log says why and the blocks are kept.
+
 **Convert leftover recordings** is for a recording that stopped partway and was never converted: ClipClaw was closed, the computer restarted, or you pressed Cancel. Press it and ClipClaw looks in your Save to folder (not the folders inside it) for:
 
 - blocks that were never finished (`... 003.part.ts`),
 - whole recordings saved as `.ts`,
 - recordings yt-dlp was still writing, which end in `.part`.
 
-It lists what it found and asks before it starts. Blocks are finished first, so they join exactly. Then each recording is converted the way **Convert with ffmpeg when it ends** would. If that box isn't ticked, they're copied into MP4s without re-encoding. Each recording is deleted once its converted copy is saved. The button is grey while a download or recording runs.
+It lists what it found and asks before it starts. Blocks are finished first, so they join exactly. With **Also join the blocks into one file when it ends** ticked, each recording's blocks are then joined too. Then each recording is converted the way **Convert with ffmpeg when it ends** would. If that box isn't ticked, they're copied into MP4s without re-encoding. Each recording is deleted once its converted copy is saved. The button is grey while a download or recording runs.
 
 Leave **Convert with ffmpeg when it ends** unticked to keep the recording as it is. ClipClaw always records live streams as MPEG-TS (`.ts`). A `.ts` file plays even when the recording stops early, so you can open it in VLC while it's still recording, and a dropped connection never leaves you with a broken file. Some editing programs don't open `.ts` files, so tick the box if you'll edit the video.
+
+**Ads on Twitch.** Twitch puts its ads into the stream itself, and they can reach ClipClaw without the settings their pictures were made with, so ffmpeg reads them with the stream's own settings and they come out as smeared coloured blocks. ClipClaw checks every picture of a live recording and leaves those ad pictures out, with the sound that plays over them. It then closes the gap, so the recording carries straight on from the last picture before the ad to the first one after it. The log says what it left out, for example:
+
+`Left out 3:01 of pictures that can't be shown, 6:28 into the recording. On Twitch that's an ad break.`
+
+- The recording, or the block the ad fell in, comes out that much shorter than the time it recorded for. Blocks still join exactly, because the ad is taken out before the stream is cut into blocks.
+- An ad that arrives with its own settings plays properly, so it stays in the recording.
+- An ad at the very start of a recording, before any of the stream's own pictures, is kept as it came, because there's nothing yet to check it against. ClipClaw only leaves out pictures when the same settings have already worked for the stream.
+- While the ad plays, yt-dlp's ffmpeg writes hundreds of lines like `[NULL @ 0000…] illegal memory management control operation` and `reference count 3 overflow`. ClipClaw keeps them out of the log, even with **Show yt-dlp's own messages** ticked, and writes one line in their place: "ffmpeg found pictures in the stream it can't read."
+- If you have Twitch Turbo, or subscribe to the channel, signing in with **Use cookies from** may get you the stream without ads, the same as in your browser.
 
 A recording runs until the stream ends or you press **Stop recording** (see below). **Only part of the video** and **Burn in subtitles** turn grey while Live stream is ticked, because they don't work on a stream that's still going.
 
@@ -242,7 +261,7 @@ If yt-dlp can't tell how long a video is, the line shows how much is done (for e
 
 ### The log
 
-The box under the status line describes each step in plain words. Instead of yt-dlp's "Downloading tv samsung player API JSON", you see "Asking YouTube which formats it offers, posing as its Samsung TV app." Warnings and errors always show exactly as yt-dlp wrote them, so you can search for them online.
+The box under the status line describes each step in plain words. Instead of yt-dlp's "Downloading tv samsung player API JSON", you see "Asking YouTube which formats it offers, posing as its Samsung TV app." Warnings and errors always show exactly as yt-dlp wrote them, so you can search for them online. The one exception is ffmpeg's flood of messages about a Twitch ad's pictures, which is replaced by one line (see **Ads on Twitch**).
 
 When a download finishes, the log lists the full path of every file it saved.
 
@@ -428,9 +447,13 @@ Every tool comes from its official release page over HTTPS and is checked agains
 
 **Cutting a clip takes ages.** The clip is re-encoded so the cut is exact. On an older computer without a usable graphics card encoder, a long or 4K clip can take longer than the clip itself. The status line shows "Cutting the clip" with the time left.
 
-**Does Live stream work on Twitch?** Yes. Paste the channel link, like `twitch.tv/name`. **Wait until it starts** works there: ClipClaw checks every 30 seconds while the channel is offline. **From the start** only works if the streamer saves past broadcasts. Twitch can put ads in the stream, and those end up in the recording.
+**Does Live stream work on Twitch?** Yes. Paste the channel link, like `twitch.tv/name`. **Wait until it starts** works there: ClipClaw checks every 30 seconds while the channel is offline. **From the start** only works if the streamer saves past broadcasts. Twitch puts ads in the stream. ClipClaw leaves out the ones that can't be shown and closes the gap (see **Ads on Twitch** under Live stream).
+
+**My Twitch recording has coloured blocks for a few minutes, or the log filled up with `[NULL @ …]` lines.** That's an ad break that reached the recording without its own picture settings, so it can't be shown. ClipClaw now leaves those pictures out as it records, and the log says "Left out … of pictures that can't be shown". A whole `.ts` recording from before this change is checked the same way when you press **Convert leftover recordings**. Blocks already saved as MP4 aren't changed: cut the broken minutes out in your editor. They're the ad, so nothing of the stream is lost.
 
 **Can I record a long stream in smaller files?** Yes. Tick **Split into blocks of** under Live stream and type how many minutes each file should be. The blocks join back in any video editor with nothing missing or repeated. They're MP4s unless you untick **Save the blocks as MP4**.
+
+**Can ClipClaw put the blocks back together for me?** Yes. Tick **Also join the blocks into one file when it ends** under Split into blocks of. When the stream ends you get the blocks and one file with all of them in, copied without re-encoding.
 
 **A recording stopped and never got converted.** Press **Convert leftover recordings** under Live stream. It finds the unconverted recordings and unfinished blocks in your Save to folder and converts them.
 
