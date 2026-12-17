@@ -127,6 +127,9 @@ class App:
         self.worker: Optional[threading.Thread] = None
         self.busy = False
         self.pending_update: Optional[tuple] = None
+        # True from the start of a full check until the tool check starts:
+        # ClipClaw checks itself first, and the tools wait for that.
+        self.tools_after_app_check = False
         self.failed: List[Item] = []
         # Every log line as it came, and its plain-English version (or None).
         # The box shows one or the other; bug reports always get the original.
@@ -146,8 +149,7 @@ class App:
         self._apply_option_states()
         self.root.after(POLL_MS, self._poll)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
-        self.update_tools()
-        self.check_for_app_update()
+        self.check_all_updates(manual=False)
 
     def _set_icon(self) -> None:
         assets = Path(__file__).with_name("assets")
@@ -1083,10 +1085,26 @@ class App:
 
     # ----------------------------------------------------- ClipClaw update
 
-    def check_all_updates(self) -> None:
-        """The Check for updates button: the tools and ClipClaw itself."""
+    def check_all_updates(self, manual: bool = True) -> None:
+        """At start and from the Check for updates button: ClipClaw itself
+        first, then the tools. The tool check waits until the ClipClaw check
+        is done and any update offer is answered, so an update that restarts
+        ClipClaw never cuts a tool download short."""
+        self.tools_after_app_check = True
+        self._set_busy(True)
+        self.status_var.set("Checking for a new ClipClaw...")
+        self.progress.configure(mode="indeterminate")
+        self.progress.start(12)
+        for lbl in self.tool_labels.values():
+            lbl.configure(text="Waiting...", foreground=GREY)
+        self.check_for_app_update(manual=manual)
+
+    def _continue_to_tools(self) -> None:
+        """Start the tool check, once, after ClipClaw's own check."""
+        if not self.tools_after_app_check:
+            return
+        self.tools_after_app_check = False
         self.update_tools()
-        self.check_for_app_update(manual=True)
 
     def check_for_app_update(self, manual: bool = False) -> None:
         self.app_label.configure(text=f"{__version__}  (Checking...)", foreground=GREY)
@@ -1110,17 +1128,22 @@ class App:
         self.app_label.configure(text=text, foreground=colour)
         self.app_newer = version if state == "newer" and version else None
         self._update_tools_flags()
-        if state == "newer" and version and wheel:
-            # Offered once the tool check (or a download) has finished.
-            self.pending_update = (version, wheel)
-            self._offer_app_update()
-        elif manual and state == "current":
+        if manual and state == "current":
             self._log(f"ClipClaw {__version__} is the newest version.")
         elif manual and state == "error":
             self._log("Couldn't check for a new ClipClaw. Check your connection and try again.")
+        if state == "newer" and version and wheel:
+            # Offered straight away during a full check (the tools wait for
+            # the answer), otherwise once a download has finished.
+            self.pending_update = (version, wheel)
+            self._offer_app_update()
+        else:
+            self._continue_to_tools()
 
     def _offer_app_update(self) -> None:
-        if not self.pending_update or self.busy:
+        # A full check holds the buttons while it asks; anything else that
+        # keeps ClipClaw busy (a download) is never interrupted.
+        if not self.pending_update or (self.busy and not self.tools_after_app_check):
             return
         version, wheel = self.pending_update
         self.pending_update = None
@@ -1145,9 +1168,14 @@ class App:
             dlg.destroy()
             self._run_app_update(version, wheel)
 
-        ttk.Button(buttons, text=f"Stay on {__version__}", command=dlg.destroy).pack(side="right")
+        def stay() -> None:
+            dlg.destroy()
+            self._continue_to_tools()
+
+        ttk.Button(buttons, text=f"Stay on {__version__}", command=stay).pack(side="right")
         ttk.Button(buttons, text="Update", command=update).pack(side="right", padx=(0, 8))
-        dlg.bind("<Escape>", lambda e: dlg.destroy())
+        dlg.bind("<Escape>", lambda e: stay())
+        dlg.protocol("WM_DELETE_WINDOW", stay)
         dlg.update_idletasks()
         x = self.root.winfo_rootx() + (self.root.winfo_width() - dlg.winfo_width()) // 2
         y = self.root.winfo_rooty() + 120
@@ -1160,6 +1188,7 @@ class App:
                 selfupdate.launch_windows_installer()
             except Exception as exc:
                 messagebox.showerror("ClipClaw", f"Could not start the installer: {exc}")
+                self._continue_to_tools()
                 return
             self._on_close()
             return
@@ -1186,12 +1215,15 @@ class App:
             self.status_var.set("Update failed")
             self._log(error)
             messagebox.showerror("ClipClaw", error)
+            self._continue_to_tools()
             return
         self.status_var.set(f"Updated to {version}")
         if messagebox.askyesno("ClipClaw", f"ClipClaw {version} is installed. Restart now to use it?"):
             self._save_settings()
             self.root.destroy()
             selfupdate.restart()
+            return
+        self._continue_to_tools()
 
     # ---------------------------------------------------------- tool update
 
