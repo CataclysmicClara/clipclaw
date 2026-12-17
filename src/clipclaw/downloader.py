@@ -5,9 +5,11 @@ converted once the recording ends."""
 from __future__ import annotations
 
 import glob
+import io
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -274,6 +276,12 @@ def duration_file(paths_file: Path) -> Path:
     return paths_file.with_name("duration.txt")
 
 
+def name_file(paths_file: Path) -> Path:
+    """The recording's name without an extension, when it's saved in
+    blocks: "Title [id]"."""
+    return paths_file.with_name("name.txt")
+
+
 def language_file(paths_file: Path) -> Path:
     """The language of the audio yt-dlp picked, one line per video."""
     return paths_file.with_name("language.txt")
@@ -368,13 +376,20 @@ def build_ytdlp_command(
     cut_encoder: Optional["Encoder"] = None,
     subs_dir: Optional[Path] = None,
     live: bool = False,
+    to_stdout: bool = False,
 ) -> List[str]:
     """live: record a live stream (see the "Live streams" part of the
-    README). Sections and subtitles don't apply then."""
+    README). Sections and subtitles don't apply then.
+    to_stdout: with live, write the recording to yt-dlp's output for
+    ClipClaw to save in blocks (see Job._record). Everything else yt-dlp
+    and its ffmpeg say goes to stderr then, and the name the recording
+    would have had goes to name_file(paths_file)."""
     if live:
         section, subs_dir = None, None
+    to_stdout = to_stdout and live
     template = OUTPUT_TEMPLATE
-    ffmpeg_args = "-hide_banner -loglevel error -nostats -progress pipe:1"
+    # pipe:2 when the recording itself goes to stdout.
+    ffmpeg_args = f"-hide_banner -loglevel error -nostats -progress pipe:{2 if to_stdout else 1}"
     if section and cut_encoder:
         # An exact cut re-encodes the clip, and ffmpeg would pick x264 on
         # the CPU. These go after yt-dlp's own output options, so they
@@ -403,11 +418,12 @@ def build_ytdlp_command(
         "--print-to-file",
         "after_move:filepath",
         str(paths_file),
-        "-P",
-        str(dest_dir),
-        "-o",
-        template,
     ]
+    # yt-dlp warns that -P does nothing when writing to stdout.
+    cmd += ["-o", "-"] if to_stdout else ["-P", str(dest_dir), "-o", template]
+    if to_stdout:
+        # S makes each part safe in a file name, on Windows too.
+        cmd += ["--print-to-file", "before_dl:%(title)S [%(id)S]", str(name_file(paths_file))]
     lang = settings.audio_lang
 
     def fmt(formats: str) -> str:
@@ -874,6 +890,174 @@ def build_join_command(ffmpeg: Path, parts: List[Path], dst: Path) -> List[str]:
     return cmd + ["-c", "copy", "-progress", "pipe:1", "-nostats", str(dst)]
 
 
+def block_files(base: Path, ext: str) -> List[Path]:
+    """The blocks of a recording saved in blocks, in order:
+    "Title [id] 001.ts", "Title [id] 002.ts"..."""
+    found = []
+    for p in base.parent.glob(glob.escape(base.name) + " [0-9][0-9][0-9]*" + glob.escape(ext)):
+        number = p.name[len(base.name) + 1: -len(ext)]
+        if number.isdigit() and p.is_file():
+            found.append((int(number), p))
+    return [p for _, p in sorted(found)]
+
+
+def free_block_base(out_dir: Path, name: str) -> Path:
+    """out_dir/name, or "name (2)", "name (3)"... if blocks with that
+    name are already there, so a second recording never overwrites them."""
+    base, n = out_dir / name, 2
+    while any(out_dir.glob(glob.escape(base.name) + " [0-9][0-9][0-9]*")):
+        base, n = out_dir / f"{name} ({n})", n + 1
+    return base
+
+
+def build_segment_command(ffmpeg: Path, src: str, base: Path, ext: str, seconds: int) -> List[str]:
+    """Copy src into blocks of about `seconds` each, named after base:
+    "base 001.ts", "base 002.ts"... src is a file, or "pipe:0" to read
+    the recording as yt-dlp writes it.
+
+    ffmpeg's segment muxer starts each block on the first keyframe after
+    the time is up, so a block can run a few seconds over or under. Every
+    frame and every bit of audio goes into exactly one block, with the
+    stream's own timestamps, so the blocks join back with nothing missing
+    or repeated."""
+    # The segment muxer reads % in the name as a number to fill in.
+    pattern = str(base).replace("%", "%%") + " %03d" + ext
+    return [
+        str(ffmpeg), "-hide_banner", "-loglevel", "error", "-nostdin",
+        "-i", src, "-map", "0:v?", "-map", "0:a?", "-c", "copy",
+        "-f", "segment", "-segment_time", str(seconds), "-segment_start_number", "1",
+        "-progress", "pipe:1", "-nostats", pattern,
+    ]
+
+
+# A block as the segment muxer writes it, before it's finished (see
+# Job._finish_block): "Title [id] 001.part.ts".
+RAW_BLOCK = ".part"
+# How much of the next block must be written before a block can be
+# finished, so the next block's first picture and the sound just before
+# it are on disk.
+NEXT_BLOCK_BYTES = 1 << 20
+LEFTOVER_BLOCK_RE = re.compile(r"^(?P<base>.+) (?P<n>\d{3,})\.part(?P<ext>\.ts|\.mkv)$")
+
+
+def first_video_time(ffprobe: Path, path: Path) -> Optional[float]:
+    """The time of the first picture in path, in the file's own timestamps.
+    None if it has no video or ffprobe can't read it."""
+    try:
+        result = subprocess.run(
+            [str(ffprobe), "-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#30",
+             "-show_entries", "packet=pts_time", "-of", "default=nw=1:nk=1", str(path)],
+            capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+            timeout=120, creationflags=_no_window(), check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    times = []
+    for line in result.stdout.splitlines():
+        try:
+            times.append(float(line.strip().strip(",")))
+        except ValueError:
+            pass
+    # Pictures are stored in decoding order, so the first one shown can
+    # come a few packets in.
+    return min(times) if times else None
+
+
+def concat_input(files: List[Path], tmpdir: Path) -> str:
+    """One ffmpeg input that reads files one after the other. MPEG-TS
+    files can simply follow each other. The names are split on "|", so
+    a name with one in it is linked (or copied) into tmpdir first."""
+    if len(files) == 1:
+        return str(files[0])
+    names = []
+    for i, f in enumerate(files):
+        if "|" in str(f):
+            link = tmpdir / f"input-{i}{f.suffix}"
+            link.unlink(missing_ok=True)
+            try:
+                os.link(f, link)
+            except OSError:
+                shutil.copyfile(f, link)
+            f = link
+        names.append(str(f))
+    return "concat:" + "|".join(names)
+
+
+def build_block_audio_command(ffmpeg: Path, src: str, start: float, end: Optional[float], dst: Path) -> List[str]:
+    """The sound of src from start up to end (None: to the end of src),
+    copied packet by packet into dst (NUT), with its times counted from
+    start.
+
+    The segment muxer cuts every stream where the video's keyframe is
+    stored, and video is stored a little ahead of when it's shown. So a
+    block can start with a few hundredths of a second of sound from
+    before its first picture. Picking the sound by when it plays puts
+    every bit of it in the block whose pictures it goes with."""
+    cmd = [str(ffmpeg), "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-copyts",
+           "-i", src, "-map", "0:a", "-c", "copy", "-ss", f"{start:.6f}"]
+    if end is not None:
+        cmd += ["-to", f"{end:.6f}"]
+    return cmd + ["-f", "nut", str(dst)]
+
+
+def build_block_join_command(ffmpeg: Path, video: Path, start: float, audio: Optional[Path], dst: Path) -> List[str]:
+    """A finished block: the pictures of video, moved so the first one is
+    at 0, with the sound from build_block_audio_command beside them.
+    Copied, not re-encoded, into an MP4 (or whatever dst's extension
+    says). For MP4, ffmpeg turns MPEG-TS's AAC into MP4's own form with
+    aac_adtstoasc by itself."""
+    cmd = [str(ffmpeg), "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-copyts",
+           "-itsoffset", f"{-start:.6f}", "-i", str(video)]
+    if audio is not None:
+        cmd += ["-i", str(audio), "-map", "0:v", "-map", "1:a"]
+    else:
+        cmd += ["-map", "0:v"]
+    cmd += ["-c", "copy"]
+    if dst.suffix.lower() == ".mp4":
+        # The gap before the sound is kept in the MP4's edit list, which
+        # counts in thousandths of a second unless told otherwise. 90 kHz
+        # is MPEG-TS's own clock, so the gap is kept exactly.
+        cmd += ["-movie_timescale", "90000", "-movflags", "+faststart"]
+    return cmd + [str(dst)]
+
+
+def build_block_copy_command(ffmpeg: Path, src: Path, dst: Path) -> List[str]:
+    """src's video and sound copied as they are into dst, for a block
+    with no video to line the sound up with."""
+    cmd = [str(ffmpeg), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+           "-i", str(src), "-map", "0:v?", "-map", "0:a?", "-c", "copy"]
+    if dst.suffix.lower() == ".mp4":
+        cmd += ["-movflags", "+faststart"]
+    return cmd + [str(dst)]
+
+
+def find_leftovers(folder: Path, ffprobe: Path) -> Tuple[Dict[Path, List[Path]], List[Path]]:
+    """Live recordings in folder that were never finished or converted:
+    blocks still as the segment muxer wrote them ("Title 001.part.ts"),
+    keyed by their name without the number, and whole MPEG-TS
+    recordings ("Title [id].ts", or yt-dlp's "Title [id].mp4.part").
+    Only folder itself is looked in, not the folders inside it."""
+    blocks: Dict[Path, List[Tuple[int, Path]]] = {}
+    whole: List[Path] = []
+    try:
+        entries = sorted(folder.iterdir())
+    except OSError:
+        return {}, []
+    for p in entries:
+        if not p.is_file() or p.name.startswith("."):
+            continue
+        m = LEFTOVER_BLOCK_RE.match(p.name)
+        if m:
+            blocks.setdefault(folder / m["base"], []).append((int(m["n"]), p))
+            continue
+        name = p.name.lower()
+        if name.endswith(".ts") or (name.endswith(".part") and ".part-frag" not in name):
+            info = probe_container(ffprobe, p)
+            if info and info.mpegts and p.stat().st_size > 0:
+                whole.append(p)
+    return {base: [p for _, p in sorted(found)] for base, found in blocks.items()}, whole
+
+
 def _subs_tag(subs_lang: Optional[str]) -> str:
     return f" [{subs_lang} subs]" if subs_lang else ""
 
@@ -932,6 +1116,223 @@ def _kill_tree(proc: subprocess.Popen) -> None:
         os.killpg(proc.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
         proc.kill()
+
+
+class _BlockFinisher:
+    """Finishes the blocks of one recording, in order, as each one is
+    complete (see Job._finish_block).
+
+    The segment muxer writes "Title 001.part.ts", "Title 002.part.ts"...
+    A block is complete once the next one has begun, and it can be
+    finished once enough of the next one is on disk to hold the sound
+    that goes with its last pictures. While recording, a thread checks
+    every couple of seconds. finish() does the rest once nothing more is
+    coming.
+    """
+
+    def __init__(self, job: "Job", base: Path, raw_ext: str, final_ext: str, tmpdir: Path,
+                 sound_from: Optional[Path] = None):
+        """sound_from: a whole recording the blocks were cut from, to take
+        the sound from instead of the blocks themselves."""
+        self.job = job
+        self.base = base
+        self.raw_ext = raw_ext
+        self.final_ext = final_ext
+        self.tmpdir = tmpdir
+        self.sound_from = sound_from
+        self.done: List[Path] = []
+        self._seen: set = set()
+        self._halt = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    @property
+    def files(self) -> List[Path]:
+        """The blocks so far: finished ones, then any not finished yet."""
+        waiting = [p for p in block_files(self.base, self.raw_ext) if p.stat().st_size > 0]
+        return self.done + waiting
+
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def halt(self) -> None:
+        """Stop finishing blocks while recording, and wait for the one
+        being finished."""
+        self._halt.set()
+        if self._thread:
+            self._thread.join()
+
+    def finish(self) -> List[Path]:
+        """Finish every block left, once nothing more will be written.
+        Raises Cancelled on Cancel."""
+        self.halt()
+        while self._step(ended=True):
+            pass
+        return self.done
+
+    def _run(self) -> None:
+        try:
+            while not self._halt.is_set():
+                if not self._step(ended=False):
+                    self._halt.wait(2)
+        except Cancelled:
+            pass
+
+    def _step(self, ended: bool) -> bool:
+        """Finish the next block if it's ready. Returns False if none is."""
+        raw = [p for p in block_files(self.base, self.raw_ext) if p not in self._seen]
+        if not raw:
+            return False
+        after = raw[1] if len(raw) > 1 else None
+        if not ended and (after is None or (len(raw) < 3 and after.stat().st_size < NEXT_BLOCK_BYTES)):
+            return False
+        block = raw[0]
+        self._seen.add(block)
+        if block.stat().st_size == 0:
+            block.unlink(missing_ok=True)
+            return True
+        number = block.name[len(self.base.name) + 1: -len(self.raw_ext)]
+        dst = unique_path(self.base.with_name(f"{self.base.name} {number}{self.final_ext}"))
+        self.done.append(self.job._finish_block(block, after, dst, self.tmpdir, self.sound_from))
+        return True
+
+
+class _BlockSaver:
+    """Saves a live recording in blocks while it's recorded.
+
+    yt-dlp writes the recording to its output (see to_stdout in
+    build_ytdlp_command). A thread of its own passes it on to ffmpeg's
+    segment muxer, which cuts a new file every so often. ffmpeg only
+    starts once the first bytes arrive, when yt-dlp has said what the
+    stream is called. When yt-dlp ends, however it ends, ffmpeg reads
+    to the end and closes the last block properly.
+    """
+
+    def __init__(self, job: "Job", source, ytdlp: subprocess.Popen, out_dir: Path, name_path: Path,
+                 tmpdir: Path, seconds: int):
+        self.job = job
+        self.source = source
+        self.ytdlp = ytdlp
+        self.out_dir = out_dir
+        self.name_path = name_path
+        self.tmpdir = tmpdir
+        self.seconds = seconds
+        self.base: Optional[Path] = None
+        self.ext = ".ts"
+        self.error = ""
+        self.finisher: Optional[_BlockFinisher] = None
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def join(self) -> None:
+        self._thread.join()
+
+    @property
+    def files(self) -> List[Path]:
+        return self.finisher.files if self.finisher else []
+
+    def finish(self) -> None:
+        """Finish the blocks left, once the recording has ended."""
+        if self.finisher:
+            self.finisher.finish()
+
+    def halt(self) -> None:
+        """Leave the blocks not finished yet as they are (Cancel)."""
+        if self.finisher:
+            self.finisher.halt()
+
+    def _name(self) -> str:
+        try:
+            name = self.name_path.read_text(encoding="utf-8").strip().splitlines()[-1].strip()
+        except (OSError, IndexError):
+            name = ""
+        if not name:
+            return "Live recording"
+        # The same 150-byte limit on the title as OUTPUT_TEMPLATE.
+        title, sep, rest = name.rpartition(" [")
+        if sep and len(title.encode("utf-8")) > 150:
+            title = title.encode("utf-8")[:150].decode("utf-8", errors="ignore").rstrip()
+            name = title + sep + rest
+        return name
+
+    def _start(self, first: bytes) -> subprocess.Popen:
+        # MPEG-TS starts with its sync byte. Anything else (a stream that
+        # isn't live after all, say) goes into MKV, which takes any codec.
+        self.ext = ".ts" if first[:1] == b"G" else ".mkv"
+        self.base = free_block_base(self.out_dir, self._name())
+        final_ext = ".mp4" if self.job.settings.live_mp4 else self.ext
+        minutes = self.seconds // 60
+        self.job.log(
+            f"Saving it in {minutes}-minute blocks: {self.base.name} 001{final_ext}, "
+            f"{self.base.name} 002{final_ext} and so on."
+        )
+        raw_ext = RAW_BLOCK + self.ext
+        self.finisher = _BlockFinisher(self.job, self.base, raw_ext, final_ext, self.tmpdir)
+        self.finisher.start()
+        cmd = build_segment_command(self.job.tools.ffmpeg, "pipe:0", self.base, raw_ext, self.seconds)
+        self._errors = open(self.tmpdir / "blocks.log", "w+b")
+        extra = {} if os.name == "nt" else {"start_new_session": True}
+        return subprocess.Popen(
+            cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=self._errors,
+            creationflags=_no_window(), **extra,
+        )
+
+    def _run(self) -> None:
+        seg: Optional[subprocess.Popen] = None
+        try:
+            while True:
+                chunk = self.source.read1(1 << 16)
+                if not chunk:
+                    break
+                if seg is None:
+                    try:
+                        seg = self._start(chunk)
+                    except OSError as exc:
+                        self.error = str(exc)
+                        break
+                try:
+                    assert seg.stdin is not None
+                    seg.stdin.write(chunk)
+                except OSError:
+                    self.error = "ffmpeg stopped"
+                    break
+        except OSError as exc:
+            self.error = str(exc)
+        finally:
+            if self.error:
+                # ffmpeg can't take any more: stop yt-dlp too, and read
+                # what it has left so it isn't stuck writing.
+                _kill_tree(self.ytdlp)
+                try:
+                    while self.source.read1(1 << 16):
+                        pass
+                except (OSError, ValueError):
+                    pass
+            if seg is not None:
+                self._close(seg)
+
+    def _close(self, seg: subprocess.Popen) -> None:
+        try:
+            assert seg.stdin is not None
+            seg.stdin.close()
+        except OSError:
+            pass
+        try:
+            seg.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            _kill_tree(seg)
+            seg.wait()
+        try:
+            self._errors.seek(0)
+            said = self._errors.read().decode("utf-8", errors="replace").strip()
+            self._errors.close()
+        except (OSError, ValueError):
+            said = ""
+        if seg.returncode != 0:
+            lines = [line for line in said.splitlines() if line.strip()]
+            self.error = " / ".join(lines[-3:]) or self.error or f"ffmpeg exited with code {seg.returncode}"
 
 
 # --------------------------------------------------------------------------
@@ -1011,7 +1412,8 @@ class Job:
         if proc:
             _kill_tree(proc)
 
-    def _popen(self, cmd: List[str], cwd: Optional[Path] = None) -> subprocess.Popen:
+    def _popen(self, cmd: List[str], cwd: Optional[Path] = None, binary: bool = False) -> subprocess.Popen:
+        """binary: stdout gives bytes, and stderr is a pipe of its own."""
         env = os.environ.copy()
         # Make the managed binaries findable even if a flag misses one.
         env["PATH"] = str(self.tools.ffmpeg.parent) + os.pathsep + env.get("PATH", "")
@@ -1020,18 +1422,16 @@ class Job:
         with self._lock:
             if self._cancel.is_set():
                 raise Cancelled()
+            text = {} if binary else {"text": True, "encoding": "utf-8", "errors": "replace", "bufsize": 1}
             proc = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
+                stderr=subprocess.PIPE if binary else subprocess.STDOUT,
                 stdin=subprocess.DEVNULL,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
                 env=env,
                 cwd=str(cwd) if cwd else None,
                 creationflags=_no_window(),
+                **text,
                 **extra,
             )
             self._proc = proc
@@ -1152,6 +1552,9 @@ class Job:
             tmpdir = Path(tmp)
             recorded = self._record(url, out_dir, tmpdir / "files.txt")
             self._check_audio_language(tmpdir / "files.txt")
+            if self._block_seconds() and self.settings.live_from_start:
+                # Recorded whole (see _record): cut it up now.
+                recorded = [b for f in recorded for b in self._split_recording(f, tmpdir)]
             if not self.settings.live_convert:
                 return recorded
             results = []
@@ -1169,21 +1572,221 @@ class Job:
                     results.append(src)
             return results
 
+    def convert_leftovers(self) -> List[Path]:
+        """Finish and convert the live recordings left in the Save to
+        folder (see find_leftovers), for when a recording stopped partway
+        and was never converted: ClipClaw closed, the computer restarted,
+        or Cancel was pressed.
+
+        Blocks are finished first, into MP4s that join exactly. Then
+        everything is converted the way "Convert with ffmpeg when it
+        ends" would, or, if that isn't ticked, copied into an MP4 without
+        re-encoding. Call from a worker thread.
+        """
+        out_dir = Path(self.settings.output_dir).expanduser()
+        blocks, whole = find_leftovers(out_dir, self.tools.ffprobe)
+        if not (blocks or whole):
+            self.log(f"No leftover recordings in {out_dir}.")
+            return []
+        s = self.settings
+        reencode = s.live_convert and (s.audio_only or s.convert_1080p50)
+        results: List[Path] = []
+        with tempfile.TemporaryDirectory(
+            prefix=".clipclaw-", dir=out_dir, ignore_cleanup_errors=True
+        ) as tmp:
+            tmpdir = Path(tmp)
+            files: List[Path] = []
+            for base, raw in blocks.items():
+                if self._cancel.is_set():
+                    raise Cancelled()
+                self.log(f"Finishing {len(raw)} block{'s' if len(raw) != 1 else ''} of {base.name}.")
+                self.progress(f"Finishing the blocks of {base.name}", None)
+                finisher = _BlockFinisher(self, base, RAW_BLOCK + raw[0].suffix, ".mp4", tmpdir)
+                files += finisher.finish()
+            for f in whole:
+                files.append(self._name_by_content(f))
+            for i, src in enumerate(files):
+                if src.suffix.lower() == ".mp4" and not reencode:
+                    results.append(src)
+                    continue
+                self.log(f"Converting {src.name}")
+                try:
+                    results.append(self._convert_recording(src, tmpdir, i, plain=not s.live_convert))
+                except Cancelled:
+                    raise
+                except Exception as exc:
+                    self.log(f"Couldn't convert {src.name} ({exc}). It's kept as it is.")
+                    results.append(src)
+        return results
+
+    def _block_seconds(self) -> int:
+        """How long each block is, or 0 to keep the recording whole."""
+        s = self.settings
+        return s.live_split_minutes * 60 if s.live_split else 0
+
+    def _split_recording(self, src: Path, tmpdir: Path) -> List[Path]:
+        """Cut a finished recording into blocks, finish them (see
+        _finish_block), then delete it. If ffmpeg can't, the recording is
+        kept whole."""
+        seconds = self._block_seconds()
+        base = free_block_base(src.parent, src.stem)
+        raw_ext = RAW_BLOCK + src.suffix
+        final_ext = ".mp4" if self.settings.live_mp4 else src.suffix
+        self.log(f"Cutting the recording into {seconds // 60}-minute blocks.")
+        info = probe_container(self.tools.ffprobe, src)
+        cmd = build_segment_command(self.tools.ffmpeg, str(src), base, raw_ext, seconds)
+        finisher = _BlockFinisher(self, base, raw_ext, final_ext, tmpdir, sound_from=src)
+
+        def remove_blocks() -> None:
+            for b in finisher.done + block_files(base, raw_ext):
+                b.unlink(missing_ok=True)
+
+        try:
+            error = self._run_ffmpeg(cmd, base.with_name(base.name + " 001" + raw_ext), "Cutting into blocks",
+                                     info.duration if info else 0.0)
+            raw = block_files(base, raw_ext)
+            if error or not raw:
+                remove_blocks()
+                self.log(f"Couldn't cut the recording into blocks ({error or 'no blocks'}). It's kept as {src.name}.")
+                return [src]
+            self.progress("Finishing the blocks", None)
+            blocks = finisher.finish()
+        except Cancelled:
+            remove_blocks()
+            self.log(f"Kept the recording: {src}")
+            raise
+        src.unlink(missing_ok=True)
+        self.log(f"Saved {len(blocks)} block{'s' if len(blocks) != 1 else ''}.")
+        return blocks
+
+    def _finish_block(self, raw: Path, after: Optional[Path], dst: Path, tmpdir: Path,
+                      sound_from: Optional[Path] = None) -> Path:
+        """Make dst from raw, a block as the segment muxer wrote it, and
+        delete raw. Returns the file that's kept.
+
+        The pictures are copied as they are, moved so the first one is at
+        0. The sound is picked by when it plays, from raw and the start of
+        after, the next block (see build_block_audio_command), or from
+        sound_from, the whole recording, when there is one. So every
+        picture and every bit of sound is in exactly one block, and the
+        blocks join back in an editor with nothing missing or repeated.
+        Nothing is re-encoded.
+
+        If that fails, raw is copied into dst as it is. If even that
+        fails, raw is kept, named like dst with raw's own extension.
+        """
+        ffmpeg, ffprobe = self.tools.ffmpeg, self.tools.ffprobe
+        number = raw.name[: -len(raw.suffix)].rsplit(" ", 1)[-1].split(".")[0]
+        part = tmpdir / f"finishing-{number}{dst.suffix}"
+        sound = tmpdir / f"finishing-{number}.nut"
+        try:
+            start = first_video_time(ffprobe, raw)
+            info = probe_container(ffprobe, raw)
+            if start is None or info is None:
+                error: Optional[str] = "no video" if info else "ffprobe can't read it"
+            else:
+                error = None
+                audio: Optional[Path] = None
+                if info.has_audio:
+                    if sound_from is not None:
+                        src = str(sound_from)
+                        end = first_video_time(ffprobe, after) if after else None
+                    elif after is not None and raw.suffix.lower() == ".ts":
+                        end = first_video_time(ffprobe, after)
+                        src = concat_input([raw, after] if end is not None else [raw], tmpdir)
+                    else:
+                        src, end = str(raw), None
+                    error = self._run_quiet(build_block_audio_command(ffmpeg, src, start, end, sound))
+                    audio = sound
+                if error is None:
+                    error = self._run_quiet(build_block_join_command(ffmpeg, raw, start, audio, part))
+            if error:
+                if self._run_quiet(build_block_copy_command(ffmpeg, raw, part)):
+                    raise RuntimeError(error)
+                if info and start is not None:
+                    self.log(f"Couldn't line up the sound of {dst.name} ({error}), so it's copied as it was cut.")
+            os.replace(part, dst)
+            raw.unlink(missing_ok=True)
+            return dst
+        except Cancelled:
+            raise
+        except Exception as exc:
+            kept = unique_path(dst.with_suffix(raw.suffix))
+            try:
+                os.replace(raw, kept)
+            except OSError:
+                kept = raw
+            self.log(f"Couldn't finish {dst.name} ({exc}). It's kept as {kept.name}.")
+            return kept
+        finally:
+            part.unlink(missing_ok=True)
+            sound.unlink(missing_ok=True)
+            for link in tmpdir.glob("input-*"):
+                link.unlink(missing_ok=True)
+
+    def _run_quiet(self, cmd: List[str]) -> Optional[str]:
+        """Run ffmpeg without showing its progress. Returns None on success
+        or what ffmpeg said last.
+
+        This can run while yt-dlp records, so it isn't the process that
+        Cancel and Stop recording stop: it checks for Cancel itself."""
+        extra = {} if os.name == "nt" else {"start_new_session": True}
+        with tempfile.TemporaryFile() as said:
+            try:
+                proc = subprocess.Popen(
+                    cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=said,
+                    creationflags=_no_window(), **extra,
+                )
+            except OSError as exc:
+                return str(exc)
+            while True:
+                try:
+                    proc.wait(timeout=0.25)
+                    break
+                except subprocess.TimeoutExpired:
+                    if self._cancel.is_set():
+                        _kill_tree(proc)
+                        proc.wait()
+                        raise Cancelled()
+            if proc.returncode == 0:
+                return None
+            said.seek(0)
+            lines = [line for line in said.read().decode("utf-8", errors="replace").splitlines() if line.strip()]
+            return " / ".join(lines[-3:]) or f"ffmpeg exited with code {proc.returncode}"
+
     def _set_recording(self, on: bool) -> None:
         with self._lock:
             self._recording = on
         self._on_recording(on)
 
     def _record(self, url: str, out_dir: Path, paths_file: Path) -> List[Path]:
-        cmd = build_ytdlp_command(self.tools, url, self.settings, out_dir, paths_file, live=True)
+        """Record url into out_dir. With blocks ticked, the recording is
+        saved in blocks as it comes in (_BlockSaver). Not when recording
+        from the start: YouTube sends the video and audio of those
+        separately, and yt-dlp can only join them into a file, so the
+        recording is cut into blocks once it ends (_split_recording)."""
+        seconds = 0 if self.settings.live_from_start else self._block_seconds()
+        cmd = build_ytdlp_command(
+            self.tools, url, self.settings, out_dir, paths_file, live=True, to_stdout=bool(seconds)
+        )
         self.log(f"Recording {url}")
         if self.settings.live_wait:
             self.log(f"If the stream hasn't started, ClipClaw checks again every {LIVE_WAIT_SECONDS} seconds.")
         self._set_recording(True)
         destinations: List[Path] = []
         last_error = ""
+        saver: Optional[_BlockSaver] = None
         try:
-            proc = self._popen(cmd)
+            proc = self._popen(cmd, binary=bool(seconds))
+            if seconds:
+                saver = _BlockSaver(self, proc.stdout, proc, out_dir, name_file(paths_file),
+                                    paths_file.parent, seconds)
+                saver.start()
+                # yt-dlp's messages, as text. Like text=True, a \r ends
+                # a line too.
+                lines = io.TextIOWrapper(proc.stderr, encoding="utf-8", errors="replace")
+            else:
+                lines = proc.stdout
             state = FfmpegProgress()
             # While waiting for a stream, yt-dlp looks the link up again
             # every 30 seconds. Hold those lines back, and drop them when
@@ -1191,8 +1794,8 @@ class Job:
             # fill the log with the same few lines.
             held: List[str] = []
             waiting = False
-            assert proc.stdout is not None
-            for line in proc.stdout:
+            assert lines is not None
+            for line in lines:
                 if self._cancel.is_set():
                     break
                 line = line.rstrip()
@@ -1230,7 +1833,7 @@ class Job:
                     self.progress(recording_status(number(fields[4]), number(fields[3])), None)
                     continue
                 d = DESTINATION_RE.match(line)
-                if d:
+                if d and not saver:
                     destinations.append(Path(d["p"].strip()))
                 if line.startswith("ERROR:"):
                     last_error = line
@@ -1243,23 +1846,44 @@ class Job:
                     self.log(h)
                 held = []
                 waiting = False
-                self.log(line)
+                if not (d and saver):  # "Destination: -": _BlockSaver names the blocks
+                    self.log(line)
             self._finish(proc)
+            if saver:
+                saver.join()
         finally:
             self._set_recording(False)
 
         stopped, cancelled = self._stop.is_set(), self._cancel.is_set()
         finished = proc.returncode == 0 and not (stopped or cancelled)
-        reported: List[Path] = []
-        if finished:
-            try:
-                reported = [Path(p) for p in paths_file.read_text(encoding="utf-8").splitlines() if p.strip()]
-            except OSError:
-                pass
-        files = self._collect_recording(destinations, reported, join=not cancelled)
+        if saver:
+            if cancelled:
+                saver.halt()
+            else:
+                self.progress("Finishing the blocks", None)
+                try:
+                    saver.finish()
+                except Cancelled:
+                    cancelled = True
+            files = saver.files
+            if saver.error:
+                self.log(f"Couldn't save the recording in blocks ({saver.error}).")
+                last_error = last_error or saver.error
+            if files:
+                self.log(f"Saved {len(files)} block{'s' if len(files) != 1 else ''}.")
+        else:
+            reported: List[Path] = []
+            if finished:
+                try:
+                    reported = [Path(p) for p in paths_file.read_text(encoding="utf-8").splitlines() if p.strip()]
+                except OSError:
+                    pass
+            files = self._collect_recording(destinations, reported, join=not cancelled)
         if cancelled:
             for f in files:
                 self.log(f"Kept the recording: {f}")
+            if any(f.name.endswith(RAW_BLOCK + f.suffix) for f in files):
+                self.log('Blocks ending in .part.ts aren\'t finished. "Convert leftover recordings" finishes them.')
             raise Cancelled()
         if stopped:
             self.log("Stopped recording." if files else "Stopped before anything was recorded.")
@@ -1328,15 +1952,16 @@ class Job:
             p.unlink(missing_ok=True)
         return [dst]
 
-    def _convert_recording(self, src: Path, tmpdir: Path, index: int) -> Path:
+    def _convert_recording(self, src: Path, tmpdir: Path, index: int, plain: bool = False) -> Path:
         """Convert one finished recording the way the main options say:
         audio only, 1080p50, or otherwise its streams copied into an MP4.
-        The recording is deleted once the new file is in place."""
+        plain: always the last of those. The recording is deleted once the
+        new file is in place."""
         s = self.settings
         out_dir = src.parent
         info = probe_container(self.tools.ffprobe, src)
         duration = info.duration if info else 0.0
-        if s.audio_only:
+        if s.audio_only and not plain:
             ext = ".m4a" if s.audio_format == AUDIO_M4A else ".mp3"
             part = tmpdir / f"converting-{index}{ext}"
             self.log(f"Saving the recording's audio as {ext[1:].upper()}.")
@@ -1352,7 +1977,7 @@ class Job:
             if error:
                 raise RuntimeError("ffmpeg failed: " + error)
             dst = unique_path(out_dir / (src.stem + ext))
-        elif s.convert_1080p50:
+        elif s.convert_1080p50 and not plain:
             part = tmpdir / f"converting-{index}.mp4"
             self._convert(src, part)
             dst = unique_path(out_dir / converted_name(src))

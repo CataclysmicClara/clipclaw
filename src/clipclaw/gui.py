@@ -32,6 +32,7 @@ from .downloader import (
     Languages,
     Tools,
     find_languages,
+    find_leftovers,
     find_tools,
     parse_section,
 )
@@ -39,6 +40,7 @@ from .settings import (
     AUDIO_M4A,
     AUDIO_MP3,
     COOKIE_BROWSERS,
+    LIVE_SPLIT_MAX_MINUTES,
     QUALITY_BEST,
     QUALITY_MP4,
     VERTICAL_PILLARBOX,
@@ -324,16 +326,48 @@ class App:
             command=self._on_option_change,
         )
         convert_cb.grid(row=8, column=0, columnspan=3, sticky="w", padx=(22, 0), pady=(4, 0))
+        # "Split into blocks of [10] minutes", in a frame of its own so
+        # the box sits right after the words.
+        self.live_split_var = tk.BooleanVar(value=self.settings.live_split)
+        self.live_minutes_var = tk.StringVar(value=str(self.settings.live_split_minutes))
+        split_row = ttk.Frame(opt_box)
+        split_row.grid(row=9, column=0, columnspan=3, sticky="w", padx=(22, 0), pady=(4, 0))
+        ttk.Checkbutton(
+            split_row, text="Split into blocks of", variable=self.live_split_var,
+            command=self._on_option_change,
+        ).pack(side="left")
+        self.live_minutes_box = ttk.Spinbox(
+            split_row, from_=1, to=LIVE_SPLIT_MAX_MINUTES, increment=1, width=4,
+            textvariable=self.live_minutes_var, command=self._on_option_change,
+        )
+        self.live_minutes_box.pack(side="left", padx=(4, 4))
+        self.live_minutes_box.bind("<FocusOut>", lambda e: self._on_option_change())
+        self.live_minutes_box.bind("<Return>", lambda e: self._on_option_change())
+        ttk.Label(split_row, text="minutes").pack(side="left")
+        self.live_mp4_var = tk.BooleanVar(value=self.settings.live_mp4)
+        self.live_mp4_cb = ttk.Checkbutton(
+            opt_box, text="Save the blocks as MP4", variable=self.live_mp4_var,
+            command=self._on_option_change,
+        )
+        self.live_mp4_cb.grid(row=10, column=0, columnspan=3, sticky="w", padx=(44, 0), pady=(4, 0))
+        self.leftovers_btn = ttk.Button(
+            opt_box, text="Convert leftover recordings", command=self.convert_leftovers,
+        )
+        self.leftovers_btn.grid(row=11, column=0, columnspan=3, sticky="w", padx=(22, 0), pady=(6, 0))
         live_note = ttk.Label(
             opt_box,
             text="Saved as MPEG-TS (.ts), which plays even if the recording stops early. Converting "
             "follows the options above: a 1080p50 MP4, an MP3 or M4A, or else an MP4 with the "
-            "streams copied as they are.",
+            "streams copied as they are. Blocks start on a keyframe, so they can run a few seconds "
+            "over or under, and they line up end to end in an editor with nothing missing or "
+            "repeated. MP4 blocks are copied, not re-encoded. Convert leftover recordings converts "
+            "the recordings in the Save to folder that stopped before they were converted.",
             foreground=GREY,
             wraplength=1,
         )
-        live_note.grid(row=9, column=0, columnspan=3, sticky="w", padx=(22, 0), pady=(4, 0))
-        self.live_opts = [start_label, from_now, from_start, wait_cb, convert_cb, live_note]
+        live_note.grid(row=12, column=0, columnspan=3, sticky="w", padx=(22, 0), pady=(4, 0))
+        self.live_opts = [start_label, from_now, from_start, wait_cb, convert_cb, split_row,
+                          self.live_mp4_cb, self.leftovers_btn, live_note]
         for w in self.live_opts:
             w.grid_remove()
         self.live_hint, self.live_note = live_hint, live_note
@@ -345,18 +379,18 @@ class App:
         # (see _fit_options), so opening it only makes the
         # window taller: it never gets wider and nothing above moves.
         adv_bar = ttk.Frame(opt_box)
-        adv_bar.grid(row=10, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        adv_bar.grid(row=13, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self.adv_btn = ttk.Button(adv_bar, command=self._toggle_advanced, width=24)
         self.adv_btn.pack(side="left")
         self.adv_summary = ttk.Label(adv_bar, foreground="#666")
         self.adv_summary.pack(side="left", padx=(10, 0))
         adv = ttk.Frame(opt_box)
-        adv.grid(row=11, column=0, columnspan=3, sticky="w")
+        adv.grid(row=14, column=0, columnspan=3, sticky="w")
         self.adv_frame = adv
         # Never hidden, no height: holds the Options box at the width
         # Advanced options needs, even while it's closed.
         self.adv_room = ttk.Frame(opt_box, width=1, height=1)
-        self.adv_room.grid(row=12, column=0, columnspan=3, sticky="w")
+        self.adv_room.grid(row=15, column=0, columnspan=3, sticky="w")
         # Any spare width goes to the last column, so the first two stay
         # as narrow as their own widgets.
         opt_box.columnconfigure(2, weight=1)
@@ -825,6 +859,7 @@ class App:
         enable([self.best_rb, self.mp4_rb], not audio and not self.convert_var.get())
         enable([self.mp3_rb, self.m4a_rb], audio)
         enable([self.section_cb], not live)
+        enable([self.live_minutes_box, self.live_mp4_cb], self.live_split_var.get())
         enable([self.start_entry, self.end_entry], self.section_var.get() and not live)
         # "readonly" keeps the box a drop-down list when it's enabled.
         self.cookies_box.state(["!disabled", "readonly"] if self.cookies_on_var.get() else ["disabled"])
@@ -851,6 +886,17 @@ class App:
         self.settings.live_from_start = self.live_start_var.get() == LIVE_START
         self.settings.live_wait = self.live_wait_var.get()
         self.settings.live_convert = self.live_convert_var.get()
+        self.settings.live_split = self.live_split_var.get()
+        self.settings.live_mp4 = self.live_mp4_var.get()
+        try:
+            minutes = int(self.live_minutes_var.get().strip())
+        except ValueError:
+            minutes = 0
+        if 1 <= minutes <= LIVE_SPLIT_MAX_MINUTES:
+            self.settings.live_split_minutes = minutes
+        elif self.live_minutes_var.get() != str(self.settings.live_split_minutes):
+            # Not a number of minutes ClipClaw can use: back to the last good one.
+            self.live_minutes_var.set(str(self.settings.live_split_minutes))
         try:
             settings_mod.save(self.settings)
         except OSError as exc:
@@ -919,6 +965,8 @@ class App:
         if not busy:
             self.cancel_btn.configure(text=CANCEL)
         self.update_btn.configure(state="disabled" if busy else "normal")
+        if hasattr(self, "leftovers_btn"):
+            self.leftovers_btn.configure(state="normal" if ready and not busy else "disabled")
         can_retry = bool(self.failed) and ready and not busy
         self.retry_btn.configure(
             state="normal" if can_retry else "disabled",
@@ -1296,6 +1344,66 @@ class App:
             if cancelled:
                 self.events.put(("log", "Cancelled."))
             self.events.put(("download_done", done, failed, job.stopped))
+
+        self.worker = threading.Thread(target=work, daemon=True)
+        self.worker.start()
+
+    def convert_leftovers(self) -> None:
+        """Convert the live recordings left in the Save to folder: ones
+        that stopped partway and were never converted (see
+        Job.convert_leftovers). Asks first, since each recording is
+        deleted once its converted copy is saved."""
+        if not self.tools or self.busy:
+            return
+        self._save_settings()
+        out_dir = Path(self.settings.output_dir).expanduser()
+        self.status_var.set("Looking for leftover recordings...")
+        self.root.update_idletasks()
+        blocks, whole = find_leftovers(out_dir, self.tools.ffprobe)
+        self.status_var.set("")
+        names = [f"{base.name} ({len(raw)} block{'s' if len(raw) != 1 else ''})" for base, raw in blocks.items()]
+        names += [p.name for p in whole]
+        if not names:
+            messagebox.showinfo("ClipClaw", f"No leftover recordings in {out_dir}.")
+            return
+        shown = "\n".join(names[:8])
+        if len(names) > 8:
+            shown += f"\n...and {len(names) - 8} more"
+        s = self.settings
+        if s.live_convert and s.audio_only:
+            how = f"save their sound as {'M4A' if s.audio_format == AUDIO_M4A else 'MP3'}"
+        elif s.live_convert and s.convert_1080p50:
+            how = "convert them to 1080p50 MP4s"
+        else:
+            how = "copy them into MP4s without re-encoding"
+        if not messagebox.askyesno(
+            "ClipClaw",
+            f"Found in {out_dir}:\n\n{shown}\n\nClipClaw will {how}. Each recording is deleted "
+            "once its converted copy is saved. Go ahead?",
+        ):
+            return
+        snapshot = settings_mod.Settings(**vars(self.settings))
+        self.job = Job(
+            self.tools,
+            snapshot,
+            log=lambda m: self.events.put(("log", m)),
+            progress=lambda label, pct: self.events.put(("progress", label, pct)),
+            live=True,
+        )
+        self.failed = []
+        self._set_busy(True)
+        self.progress.configure(value=0)
+        job = self.job
+
+        def work() -> None:
+            done: List[Path] = []
+            try:
+                done = job.convert_leftovers()
+            except Cancelled:
+                self.events.put(("log", "Cancelled."))
+            except Exception as exc:
+                self.events.put(("log", f"Failed: {exc}"))
+            self.events.put(("download_done", done, [], False))
 
         self.worker = threading.Thread(target=work, daemon=True)
         self.worker.start()

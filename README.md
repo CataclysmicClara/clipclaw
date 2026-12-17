@@ -53,10 +53,13 @@ The log box says in plain words what yt-dlp is doing, for example "Asking YouTub
 | Highest available MP4 | | Only applies when conversion is off. Gets the best MP4 stream. If a site has no MP4, it downloads the best format and remuxes it to MP4. |
 | Use the graphics card when it can | On | Only applies when converting or burning in subtitles. Converts with the graphics card's video encoder if this computer has one that works (see below), which is several times faster than the CPU. |
 | Audio only: MP3 / M4A | Off, MP3 | Saves just the sound. MP3 is the highest VBR quality. M4A keeps the site's AAC audio as it is when there is one, so nothing is re-encoded. Turns conversion off. |
-| Live stream | Off | Records a live stream as MPEG-TS until it ends or you press **Stop recording** (see below). Not saved: it's off every time the app opens. The three choices that fold out under it are saved. |
+| Live stream | Off | Records a live stream as MPEG-TS until it ends or you press **Stop recording** (see below). Not saved: it's off every time the app opens. The choices that fold out under it are saved. |
 | Start recording: From now / From the start | From now | Only applies to live streams. From the start passes `--live-from-start`. |
 | Wait until it starts (checks every 30 seconds) | Off | Only applies to live streams. Passes `--wait-for-video 30-30`. |
 | Convert with ffmpeg when it ends | Off | Only applies to live streams. Converts the `.ts` recording once it ends, following the options above it. |
+| Split into blocks of [10] minutes | Off, 10 | Only applies to live streams. Saves the recording as numbered blocks of about that many minutes (1 to 720), which join back with nothing missing or repeated (see below). |
+| Save the blocks as MP4 | On | Only applies to blocks. Copies each finished block into an MP4 (`-c copy`, nothing re-encoded) with its timestamps starting at 0. Unticked, the blocks stay MPEG-TS. |
+| Convert leftover recordings (button) | | Finds live recordings in the Save to folder that stopped before they were converted, and converts them (see below). |
 | Audio language | Original language | Picks the audio track in that language when a video has more than one, for example a YouTube video with dubbed audio. If a video has no track in that language, you get the original audio and the log says so. Also applies to Audio only. |
 | Burn in subtitles | Off, English | Draws the subtitles in that language into the picture, so they show in every player. This re-encodes the video (see below). If a video has no subtitles in that language, it's saved without them and the log says so. Not available with Audio only. |
 | Use auto-generated captions if needed | On | Only applies when burning in subtitles. Uses the site's automatic captions (on YouTube, also automatic translations) when there are no proper subtitles in that language. |
@@ -99,7 +102,7 @@ Re-encoding a long or high-resolution clip on the CPU takes a while, sometimes l
 
 ### Live streams
 
-Tick **Live stream** and three choices fold out under it. They line up with the option columns above, and their grey notes wrap to the width those options already take, so the window only gets taller: nothing above moves and the window doesn't get wider. ClipClaw then passes these to yt-dlp:
+Tick **Live stream** and its choices fold out under it. They line up with the option columns above, and their grey notes wrap to the width those options already take, so the window only gets taller: nothing above moves and the window doesn't get wider. ClipClaw then passes these to yt-dlp:
 
 | Choice | yt-dlp option |
 | --- | --- |
@@ -114,7 +117,7 @@ The recording goes straight into the Save to folder, not the hidden temp folder,
 - **The stream ends.** yt-dlp finishes as usual.
 - **Stop recording.** The Cancel button says **Stop recording** while yt-dlp records or waits. It stops yt-dlp and ffmpeg the same way Cancel does (`taskkill /T /F` on Windows, SIGTERM to the process group elsewhere), then keeps yt-dlp's `.part` file. The rest of the batch is skipped.
 - **The connection drops.** yt-dlp exits with an error. ClipClaw keeps the file and logs the error, and the link doesn't count as failed, so Retry failed never records it again.
-- **Cancel or closing the window.** The recording is kept and the log names it, but it isn't converted.
+- **Cancel or closing the window.** The recording is kept and the log names it, but it isn't converted. **Convert leftover recordings** converts it later.
 
 Every kept file is renamed for what it holds: an MPEG-TS file ends in `.ts`, whatever yt-dlp called it. **From the start** on YouTube records the video and audio separately and yt-dlp joins them when the stream ends. If you stop it first, ClipClaw joins them itself into an MKV with ffmpeg (`-c copy`), or keeps them as two files if ffmpeg can't.
 
@@ -128,6 +131,47 @@ With **Convert with ffmpeg when it ends** ticked, ClipClaw converts the recordin
 | Neither | `-c copy` into an MP4 with `+faststart` |
 
 The recording is deleted once the converted file is in place. If the conversion fails or is cancelled, the recording stays.
+
+#### Blocks
+
+With **Split into blocks of [N] minutes** ticked, ffmpeg's segment muxer cuts the recording into `Title [id] 001.part.ts`, `Title [id] 002.part.ts` and so on. For 10-minute blocks:
+
+```
+ffmpeg -i pipe:0 -map 0:v? -map 0:a? -c copy -f segment -segment_time 600 -segment_start_number 1 "Title [id] %03d.part.ts"
+```
+
+Nothing is re-encoded. The segment muxer starts a new block at the first video keyframe once the time is up, so each block starts cleanly and runs a few seconds over or under (live streams send a keyframe every 2 to 4 seconds). Every packet goes into exactly one block and keeps the stream's own timestamps.
+
+The muxer cuts every stream at the point where the keyframe is *stored*, though, and with B-frames video is stored a little ahead of when it's shown. So each `.part.ts` block starts with a few hundredths of a second of sound from before its first picture (about 0.05 to 0.08 s with x264's usual settings). Laid end to end on a timeline, that leaves a small gap at every join. So each block is then *finished* (`Job._finish_block`), still without re-encoding:
+
+1. The first picture's time `V` is read with ffprobe, for this block and the next.
+2. The sound is picked by when it plays, from this block and the start of the next one, read as one input:
+   ```
+   ffmpeg -copyts -i "concat:Title [id] 002.part.ts|Title [id] 003.part.ts" -map 0:a -c copy -ss V2 -to V3 -f nut sound.nut
+   ```
+   Each AAC frame lands in the block whose pictures it plays with, so the sound starts with the first picture, at most one AAC frame (21 ms) later.
+3. The pictures are moved so the first is at 0, and joined with that sound:
+   ```
+   ffmpeg -copyts -itsoffset -V2 -i "Title [id] 002.part.ts" -i sound.nut -map 0:v -map 1:a -c copy -movie_timescale 90000 -movflags +faststart "Title [id] 002.mp4"
+   ```
+   The MP4 muxer turns MPEG-TS's ADTS AAC into MP4's own form with `aac_adtstoasc` by itself. The small gap before the sound goes in the MP4's edit list. `-movie_timescale 90000` keeps that exact, since the default timescale counts in milliseconds.
+4. The `.part.ts` block is deleted. If the sound can't be lined up, the block is copied as it was cut. If even that fails, it's kept as `Title [id] 002.ts`.
+
+With **Save the blocks as MP4** unticked, step 3 writes `.ts` instead. `tests/test_live.py` lays the finished blocks end to end by their pictures, as an editor does, and checks that every picture and every AAC frame from the first picture on is there once, that each block starts on a keyframe, and that the sound of each block starts where the last block's sound ended. A real recording through yt-dlp, with B-frames, joined to the frame and to the sample at every block.
+
+- **From now:** yt-dlp writes the recording to its output (`-o -`) instead of a file, and `_BlockSaver` in `downloader.py` passes it on to ffmpeg, so blocks are saved while the stream records. yt-dlp's messages go to stderr then, including its ffmpeg's progress (`-progress pipe:2`). ffmpeg starts once the first bytes arrive, when yt-dlp has written the stream's name (`--print-to-file "before_dl:%(title)S [%(id)S]"`, where `S` makes each part safe in a file name). `_BlockFinisher` finishes each block in a thread of its own once the block after it has 1 MiB on disk, so the MP4s appear while the stream records. Stop recording and a dropped connection stop yt-dlp; ffmpeg then reads to the end and closes the last block properly, and the rest are finished. Cancel stops at once and leaves any unfinished blocks as `.part.ts`.
+- **From the start:** recorded into one file as usual, then cut into blocks with the same command reading that file. Each block's sound is picked from that whole file, then the file is deleted. YouTube sends the video and audio of these separately, and yt-dlp can only join them into a file, not into its output. If ffmpeg can't cut it, the recording is kept whole.
+
+A `%` in a title is doubled for the segment muxer. If blocks with that name are already in the folder, the new ones are called `Title [id] (2) 001.mp4`. With **Convert with ffmpeg when it ends**, each finished block is converted on its own. A `|` in a name is fine: ffmpeg's `concat:` splits on it, so such a block is hard-linked (or copied) into the temp folder first.
+
+#### Convert leftover recordings
+
+The button runs `Job.convert_leftovers`. `find_leftovers` looks in the Save to folder itself, not the folders inside it, for:
+
+- unfinished blocks, `Title [id] NNN.part.ts`, grouped by name,
+- `.ts` files and yt-dlp's `.part` files that ffprobe says are MPEG-TS.
+
+The window lists them and asks first, because each recording is deleted once its converted copy is saved. Unfinished blocks are finished into MP4s as above. Then every file is converted the way **Convert with ffmpeg when it ends** would. If that's unticked, each one is copied into an MP4 (`-c copy`). The button is grey while a download or recording runs, so it never touches a file that's still being written.
 
 On Twitch, paste the channel link. When the channel is offline, yt-dlp reports "The channel is not currently live" and `--wait-for-video` retries every 30 seconds. `--live-from-start` on Twitch downloads the broadcast's VOD while it's still being written, so it only works when the streamer saves past broadcasts. Otherwise yt-dlp warns and records from now. Other sites ignore `--live-from-start`.
 
