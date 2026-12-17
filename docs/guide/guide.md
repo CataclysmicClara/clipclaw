@@ -324,6 +324,8 @@ Only download videos you have the right to download, and respect each site's ter
 
 You don't need admin rights. You can run the same file again later to update ClipClaw.
 
+In step 3 the installer reads PyPI's list of releases and installs the newest one straight from its download link, so it gets a new release as soon as the app can see it. The window says which version it's installing, for example "Newest ClipClaw on PyPI: 0.2.11". If it can't read that list after three tries, it installs through pip's usual package index instead, which can be a few minutes behind a brand new release.
+
 ### On macOS or Linux
 
 You need Python 3.10 or newer. Open a terminal and run one of these:
@@ -412,7 +414,7 @@ If you press it and ClipClaw is already the newest version, the log says so, for
 
 When a newer ClipClaw is out, a small window called "ClipClaw update" opens as soon as ClipClaw finds it. The tools aren't checked until you pick **Update** or **Stay on**, so a tool download never gets cut short by ClipClaw restarting. The tool lines say "Waiting..." and the buttons stay grey until you choose.
 
-- **Update** installs the new version. On Windows, ClipClaw closes and the installer runs again in a new window. It only reinstalls ClipClaw and skips the other steps. On macOS and Linux, ClipClaw upgrades itself with pip, then asks "Restart now to use it?"
+- **Update** installs the new version. On Windows, ClipClaw closes and the installer runs again in a new window. It only reinstalls ClipClaw and skips the other steps. It installs the exact version the update window named, and says so: "Installing the version ClipClaw offered: 0.2.11". On macOS and Linux, ClipClaw upgrades itself with pip, then asks "Restart now to use it?"
 - **Stay on 0.2.5** (or whatever version you have) closes the window and goes on to check the tools. Closing the window with its X or pressing Esc does the same. You'll be asked again next time you open the app.
 
 If the ClipClaw update fails, or you choose not to restart yet, ClipClaw goes on to check the tools.
@@ -468,6 +470,8 @@ Every tool comes from its official release page over HTTPS and is checked agains
 | Windows | `%APPDATA%\clipclaw` |
 | macOS | `~/Library/Application Support/clipclaw` |
 | Linux | `~/.config/clipclaw` |
+
+**The installer said "pip's package index gave" an older version.** The installer couldn't read PyPI's release list, so it fell back to pip's package index, and the index hadn't caught up with the newest release yet. Your copy still works. Run `install-clipclaw.bat` again in about 10 minutes, or press **Update** in ClipClaw when it offers the new version.
 
 **Can I stop ClipClaw checking for its own updates?** Yes. Set the environment variable `CLIPCLAW_NO_SELF_UPDATE` to `1` before starting it. The Tools box then says "Update check turned off". The helper tools still update.
 

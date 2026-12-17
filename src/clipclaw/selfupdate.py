@@ -40,17 +40,50 @@ def is_newer(latest: str, current: str = __version__) -> bool:
     return bool(a and b and a > b)
 
 
+WHEEL_HOST = "https://files.pythonhosted.org/"
+
+
+def _wheel_url(files) -> str:
+    """URL of the first wheel in files that isn't yanked, or ""."""
+    for f in files or []:
+        url = f.get("url") or ""
+        if f.get("packagetype") == "bdist_wheel" and not f.get("yanked") and url.startswith(WHEEL_HOST):
+            return url
+    return ""
+
+
+def pick_latest(data: dict) -> Tuple[str, str]:
+    """(version, wheel_url) of the newest release in PyPI's JSON.
+
+    Skips pre-releases and yanked files, and any release with no wheel.
+    install-clipclaw.bat has its own copy of this (it runs before ClipClaw
+    is installed), and tests/test_installer_lookup.py checks they agree.
+    Raises ValueError if no release fits.
+    """
+    best: Optional[Tuple[Tuple[int, ...], str, str]] = None
+    for version, files in (data.get("releases") or {}).items():
+        key = parse_version(version)
+        url = _wheel_url(files)
+        if key and url and (best is None or key > best[0]):
+            best = (key, version, url)
+    if best:
+        return best[1], best[2]
+    # PyPI may stop sending "releases" one day. "urls" lists the files of
+    # the version in "info", which PyPI already picks without yanked ones.
+    version = (data.get("info") or {}).get("version") or ""
+    url = _wheel_url(data.get("urls"))
+    if parse_version(version) and url:
+        return version, url
+    raise ValueError("PyPI lists no ClipClaw release with a wheel")
+
+
 def fetch_latest() -> Tuple[str, str]:
     """Return (version, wheel_url) of the newest release on PyPI."""
     from .tools import _opener, _request  # reuse the certifi-aware opener
 
     with _opener().open(_request(PYPI_JSON), timeout=10) as resp:
         data = json.load(resp)
-    version = data["info"]["version"]
-    wheel = next(
-        (f["url"] for f in data.get("urls", []) if f.get("packagetype") == "bdist_wheel"), ""
-    )
-    return version, wheel
+    return pick_latest(data)
 
 
 def status() -> Tuple[str, Optional[str], Optional[str]]:
@@ -84,9 +117,14 @@ def installer_path() -> Path:
     return Path(__file__).with_name("assets") / "install-clipclaw.bat"
 
 
-def launch_windows_installer() -> None:
+def launch_windows_installer(version: str = "", wheel: str = "") -> None:
     """Copy the installer out of the package (pipx is about to replace the
-    package folder) and start it in a new console window."""
+    package folder) and start it in a new console window.
+
+    version and wheel are the release the update offer showed. The installer
+    installs that file instead of asking PyPI again, so it can't get an
+    older answer than the one the app just got.
+    """
     src = installer_path()
     if not src.is_file():
         raise RuntimeError("The installer isn't bundled with this copy of ClipClaw.")
@@ -99,6 +137,12 @@ def launch_windows_installer() -> None:
         env["CLIPCLAW_PY"] = str(py)
     else:
         env.pop("CLIPCLAW_PY", None)
+    if parse_version(version or "") and (wheel or "").startswith(WHEEL_HOST):
+        env["CLIPCLAW_OFFERED_VERSION"] = version
+        env["CLIPCLAW_OFFERED_WHEEL"] = wheel
+    else:
+        env.pop("CLIPCLAW_OFFERED_VERSION", None)
+        env.pop("CLIPCLAW_OFFERED_WHEEL", None)
     subprocess.Popen(
         installer_command(dst),
         env=env,

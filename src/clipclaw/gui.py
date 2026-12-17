@@ -1194,7 +1194,7 @@ class App:
     def _run_app_update(self, version: str, wheel: str) -> None:
         if selfupdate.update_method() == "installer":
             try:
-                selfupdate.launch_windows_installer()
+                selfupdate.launch_windows_installer(version, wheel)
             except Exception as exc:
                 messagebox.showerror("ClipClaw", f"Could not start the installer: {exc}")
                 self._continue_to_tools()

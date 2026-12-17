@@ -39,6 +39,30 @@ jobs:
           $got = ((python -m pipx runpip clipclaw show clipclaw) | Select-String '^Version:').ToString().Split(':')[1].Trim()
           Write-Host "PyPI latest $latest, installed $got"
           if ($got -ne $latest -and $got -ne $env:LATEST_BEFORE) { throw "installer gave $got, expected $latest" }
+      - name: Install the release the Update button passes
+        shell: pwsh
+        run: |
+          $d = Invoke-RestMethod https://pypi.org/pypi/clipclaw/json
+          $env:CLIPCLAW_OFFERED_VERSION = $d.info.version
+          $env:CLIPCLAW_OFFERED_WHEEL = ($d.urls | Where-Object { $_.packagetype -eq 'bdist_wheel' } | Select-Object -First 1).url
+          $out = cmd /c "install-clipclaw.bat" 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          if ($code -ne 0) { throw "install failed ($code)" }
+          if ($out -notmatch "Installing the version ClipClaw offered: $([regex]::Escape($d.info.version))") { throw "did not use the offered release" }
+          if ($out -notmatch "ClipClaw $([regex]::Escape($d.info.version)) is installed") { throw "wrong version installed" }
+      - name: PyPI's release list can't be reached
+        shell: pwsh
+        env:
+          # Nothing listens on port 9, so every lookup fails straight away.
+          CLIPCLAW_TEST_PYPI_JSON: https://127.0.0.1:9/
+        run: |
+          $out = cmd /c "install-clipclaw.bat" 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          if ($code -ne 0) { throw "fallback install failed ($code)" }
+          if ($out -notmatch "try 3 of 3") { throw "did not retry the lookup" }
+          if ($out -notmatch "installing from pip's package index") { throw "did not fall back to the index" }
       - name: Run it with this checkout instead of the PyPI release
         shell: cmd
         env:
