@@ -407,10 +407,17 @@ data = open(src, "rb").read()
 for i in range(0, len(data), 188 * 200):
     sys.stdout.buffer.write(data[i:i + 188 * 200])
     sys.stdout.buffer.flush()
+if "noisy" in mode:
+    # What yt-dlp's ffmpeg says about a Twitch ad's pictures.
+    for i in range(50):
+        print("[NULL @ 00000231dc5149c0] illegal memory management control operation 32",
+              file=sys.stderr, flush=True)
+        print("    Last message repeated 2 times", file=sys.stderr, flush=True)
+        print("[h264 @ 0x55d0c1a2b3c0] reference count 3 overflow", file=sys.stderr, flush=True)
 print("out_time_us=12000000", file=sys.stderr, flush=True)
 print("total_size=%d" % len(data), file=sys.stderr, flush=True)
 print("progress=continue", file=sys.stderr, flush=True)
-if mode == "end":
+if mode.startswith("end"):
     sys.exit(0)
 while True:
     time.sleep(0.2)
@@ -596,3 +603,54 @@ def test_block_minutes_box(tmp_path, monkeypatch):
         assert settings_mod.load().live_split_minutes == 30
     finally:
         root.destroy()
+
+
+NOISE_LINE = ("ffmpeg found pictures in the stream it can't read. On Twitch that's an ad break. "
+              "ClipClaw leaves those pictures out of the recording, and leaves ffmpeg's messages "
+              "about them out of this log.")
+
+
+@needs_ffmpeg
+def test_blocks_leave_out_an_ad_break_and_ffmpegs_messages_about_it(tmp_path, monkeypatch):
+    from test_tsclean import _decode_errors, _make_ad_break
+
+    job, source, out, logs, _ = _block_job(tmp_path, monkeypatch, "end noisy")
+    parts = tmp_path / "parts"
+    parts.mkdir()
+    shutil.copy(_make_ad_break(parts), source)
+    files = job.run("https://example.com/live")
+    assert [f.name for f in files] == ["Stream 100% [abc] 001.mp4", "Stream 100% [abc] 002.mp4"]
+    assert all(_decode_errors(f) == 0 for f in files)
+    assert logs.count(NOISE_LINE) == 1, "\n".join(logs)
+    assert not any("@ 0" in line or "Last message repeated" in line for line in logs)
+    assert ("Left out 0:03 of pictures that can't be shown, 0:04 into the recording. "
+            "On Twitch that's an ad break.") in logs
+
+
+@needs_ffmpeg
+def test_a_whole_recording_is_cleaned_when_it_ends(tmp_path):
+    from test_tsclean import _decode_errors, _make_ad_break
+
+    ffmpeg, ffprobe = Path(shutil.which("ffmpeg")), Path(shutil.which("ffprobe"))
+    rec = tmp_path / "Show [abc].ts"
+    shutil.copy(_make_ad_break(tmp_path), rec)
+    logs, progress = [], []
+    job = Job(Tools(FAKE, ffmpeg, ffprobe), Settings(output_dir=str(tmp_path)),
+              log=logs.append, progress=lambda label, pct: progress.append(label), live=True)
+    tmpdir = tmp_path / "tmp"
+    tmpdir.mkdir()
+    assert job._clean_recording(rec, tmpdir) == rec
+    assert _decode_errors(rec) == 0
+    assert progress == ["Checking the pictures of Show [abc].ts"]
+    assert logs[-1].startswith("Left out 0:03 of pictures")
+    assert list(tmpdir.iterdir()) == []
+    # A clean recording is left exactly as it was.
+    plain = tmp_path / "Plain [x].ts"
+    _make_stream(plain, seconds=3)
+    before = plain.read_bytes()
+    job._clean_recording(plain, tmpdir)
+    assert plain.read_bytes() == before
+    # Other files are left alone.
+    mp4 = tmp_path / "Other [y].mp4"
+    mp4.write_bytes(b"x")
+    assert job._clean_recording(mp4, tmpdir) == mp4

@@ -137,6 +137,16 @@ It lists what it found and asks before it starts. Blocks are finished first, so 
 
 Leave **Convert with ffmpeg when it ends** unticked to keep the recording as it is. ClipClaw always records live streams as MPEG-TS (`.ts`). A `.ts` file plays even when the recording stops early, so you can open it in VLC while it's still recording, and a dropped connection never leaves you with a broken file. Some editing programs don't open `.ts` files, so tick the box if you'll edit the video.
 
+**Ads on Twitch.** Twitch puts its ads into the stream itself, and they can reach ClipClaw without the settings their pictures were made with, so ffmpeg reads them with the stream's own settings and they come out as smeared coloured blocks. ClipClaw checks every picture of a live recording and leaves those ad pictures out, with the sound that plays over them. It then closes the gap, so the recording carries straight on from the last picture before the ad to the first one after it. The log says what it left out, for example:
+
+`Left out 3:01 of pictures that can't be shown, 6:28 into the recording. On Twitch that's an ad break.`
+
+- The recording, or the block the ad fell in, comes out that much shorter than the time it recorded for. Blocks still join exactly, because the ad is taken out before the stream is cut into blocks.
+- An ad that arrives with its own settings plays properly, so it stays in the recording.
+- An ad at the very start of a recording, before any of the stream's own pictures, is kept as it came, because there's nothing yet to check it against. ClipClaw only leaves out pictures when the same settings have already worked for the stream.
+- While the ad plays, yt-dlp's ffmpeg writes hundreds of lines like `[NULL @ 0000…] illegal memory management control operation` and `reference count 3 overflow`. ClipClaw keeps them out of the log, even with **Show yt-dlp's own messages** ticked, and writes one line in their place: "ffmpeg found pictures in the stream it can't read."
+- If you have Twitch Turbo, or subscribe to the channel, signing in with **Use cookies from** may get you the stream without ads, the same as in your browser.
+
 A recording runs until the stream ends or you press **Stop recording** (see below). **Only part of the video** and **Burn in subtitles** turn grey while Live stream is ticked, because they don't work on a stream that's still going.
 
 ### Show advanced options
@@ -242,7 +252,7 @@ If yt-dlp can't tell how long a video is, the line shows how much is done (for e
 
 ### The log
 
-The box under the status line describes each step in plain words. Instead of yt-dlp's "Downloading tv samsung player API JSON", you see "Asking YouTube which formats it offers, posing as its Samsung TV app." Warnings and errors always show exactly as yt-dlp wrote them, so you can search for them online.
+The box under the status line describes each step in plain words. Instead of yt-dlp's "Downloading tv samsung player API JSON", you see "Asking YouTube which formats it offers, posing as its Samsung TV app." Warnings and errors always show exactly as yt-dlp wrote them, so you can search for them online. The one exception is ffmpeg's flood of messages about a Twitch ad's pictures, which is replaced by one line (see **Ads on Twitch**).
 
 When a download finishes, the log lists the full path of every file it saved.
 
@@ -425,7 +435,9 @@ Every tool comes from its official release page over HTTPS and is checked agains
 
 **Cutting a clip takes ages.** The clip is re-encoded so the cut is exact. On an older computer without a usable graphics card encoder, a long or 4K clip can take longer than the clip itself. The status line shows "Cutting the clip" with the time left.
 
-**Does Live stream work on Twitch?** Yes. Paste the channel link, like `twitch.tv/name`. **Wait until it starts** works there: ClipClaw checks every 30 seconds while the channel is offline. **From the start** only works if the streamer saves past broadcasts. Twitch can put ads in the stream, and those end up in the recording.
+**Does Live stream work on Twitch?** Yes. Paste the channel link, like `twitch.tv/name`. **Wait until it starts** works there: ClipClaw checks every 30 seconds while the channel is offline. **From the start** only works if the streamer saves past broadcasts. Twitch puts ads in the stream. ClipClaw leaves out the ones that can't be shown and closes the gap (see **Ads on Twitch** under Live stream).
+
+**My Twitch recording has coloured blocks for a few minutes, or the log filled up with `[NULL @ …]` lines.** That's an ad break that reached the recording without its own picture settings, so it can't be shown. ClipClaw now leaves those pictures out as it records, and the log says "Left out … of pictures that can't be shown". A whole `.ts` recording from before this change is checked the same way when you press **Convert leftover recordings**. Blocks already saved as MP4 aren't changed: cut the broken minutes out in your editor. They're the ad, so nothing of the stream is lost.
 
 **Can I record a long stream in smaller files?** Yes. Tick **Split into blocks of** under Live stream and type how many minutes each file should be. The blocks join back in any video editor with nothing missing or repeated. They're MP4s unless you untick **Save the blocks as MP4**.
 

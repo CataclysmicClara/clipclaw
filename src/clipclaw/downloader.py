@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from . import paths, subtitles
+from .tsclean import TsCleaner, clean_file
 from .settings import AUDIO_M4A, QUALITY_MP4, VERTICAL_ROTATE, Settings
 
 OUTPUT_TEMPLATE = "%(title).150B [%(id)s].%(ext)s"
@@ -54,6 +55,11 @@ LIVE_WAIT_SECONDS = 30
 # yt-dlp's countdown while it waits, and the line it writes for each file
 # it starts. Recordings are found by the second, however they end.
 WAIT_COUNTDOWN_RE = re.compile(r"\[wait\] Remaining time until next attempt: *(?P<t>[\d:]+)")
+# ffmpeg's complaints about pictures it can't read, from its H.264 or
+# HEVC reader ("[NULL @ 0x...]", "[h264 @ 0x...]"). Twitch ads set off
+# hundreds of them, one or more for every picture.
+FFMPEG_PICTURE_NOISE_RE = re.compile(r"^\[(?:NULL|h264|hevc) @ (?:0x)?[0-9a-fA-F]+\] ")
+FFMPEG_REPEATED_RE = re.compile(r"^\s*Last message repeated \d+ times?$")
 DESTINATION_RE = re.compile(r"\[download\] Destination: (?P<p>.+)$")
 # The format part yt-dlp adds to each stream's file before joining them,
 # as in "Title [id].f299.mp4". Only after our "[id]", so a title is never cut.
@@ -63,6 +69,27 @@ PLUGIN_DIR = Path(__file__).with_name("ytdlp_plugins")
 
 Log = Callable[[str], None]
 Progress = Callable[[str, Optional[float]], None]  # (stage label, percent 0-100 or None if unknown)
+
+
+class _PictureNoise:
+    """Spots the lines FFMPEG_PICTURE_NOISE_RE describes, and ffmpeg's
+    "Last message repeated" after them, so only the first is reported."""
+
+    def __init__(self) -> None:
+        self.count = 0
+        self.told = False  # the log has said why they're left out
+        self._after = False
+
+    def check(self, line: str) -> bool:
+        """True for a line to leave out of the log."""
+        if FFMPEG_PICTURE_NOISE_RE.match(line):
+            self.count += 1
+            self._after = True
+            return True
+        if self._after and FFMPEG_REPEATED_RE.match(line):
+            return True
+        self._after = False
+        return False
 
 
 class Cancelled(Exception):
@@ -1281,6 +1308,9 @@ class _BlockSaver:
 
     def _run(self) -> None:
         seg: Optional[subprocess.Popen] = None
+        # MPEG-TS goes through a TsCleaner on its way to ffmpeg, which
+        # leaves out the pictures that can't be shown (Twitch ads).
+        cleaner: Optional[TsCleaner] = None
         try:
             while True:
                 chunk = self.source.read1(1 << 16)
@@ -1292,12 +1322,21 @@ class _BlockSaver:
                     except OSError as exc:
                         self.error = str(exc)
                         break
+                    if self.ext == ".ts":
+                        cleaner = TsCleaner(self.job.log)
+                data = cleaner.feed(chunk) if cleaner else chunk
                 try:
                     assert seg.stdin is not None
-                    seg.stdin.write(chunk)
+                    seg.stdin.write(data)
                 except OSError:
                     self.error = "ffmpeg stopped"
                     break
+            if cleaner and seg is not None and not self.error:
+                try:
+                    assert seg.stdin is not None
+                    seg.stdin.write(cleaner.flush())
+                except OSError:
+                    self.error = "ffmpeg stopped"
         except OSError as exc:
             self.error = str(exc)
         finally:
@@ -1552,6 +1591,10 @@ class Job:
             tmpdir = Path(tmp)
             recorded = self._record(url, out_dir, tmpdir / "files.txt")
             self._check_audio_language(tmpdir / "files.txt")
+            if not (self._block_seconds() and not self.settings.live_from_start):
+                # Blocks saved as they came in were cleaned on the way
+                # (_BlockSaver); a whole recording is cleaned now.
+                recorded = [self._clean_recording(f, tmpdir) for f in recorded]
             if self._block_seconds() and self.settings.live_from_start:
                 # Recorded whole (see _record): cut it up now.
                 recorded = [b for f in recorded for b in self._split_recording(f, tmpdir)]
@@ -1604,7 +1647,7 @@ class Job:
                 finisher = _BlockFinisher(self, base, RAW_BLOCK + raw[0].suffix, ".mp4", tmpdir)
                 files += finisher.finish()
             for f in whole:
-                files.append(self._name_by_content(f))
+                files.append(self._clean_recording(self._name_by_content(f), tmpdir))
             for i, src in enumerate(files):
                 if src.suffix.lower() == ".mp4" and not reencode:
                     results.append(src)
@@ -1618,6 +1661,29 @@ class Job:
                     self.log(f"Couldn't convert {src.name} ({exc}). It's kept as it is.")
                     results.append(src)
         return results
+
+    def _clean_recording(self, path: Path, tmpdir: Path) -> Path:
+        """Run a whole MPEG-TS recording through a TsCleaner (see
+        tsclean), so the pictures that can't be shown are left out, as
+        _BlockSaver does for blocks. The recording is only replaced when
+        something was left out, and kept as it is if anything goes
+        wrong."""
+        if path.suffix.lower() != ".ts" or not path.is_file():
+            return path
+        self.progress(f"Checking the pictures of {path.name}", None)
+        cleaned = tmpdir / "cleaned.ts"
+        try:
+            left_out = clean_file(path, cleaned, self.log, self._cancel.is_set)
+            if left_out:
+                os.replace(cleaned, path)
+        except InterruptedError:
+            self.log(f"Kept the recording: {path}")
+            raise Cancelled()
+        except OSError as exc:
+            self.log(f"Couldn't check the pictures of {path.name} ({exc}). It's kept as it is.")
+        finally:
+            cleaned.unlink(missing_ok=True)
+        return path
 
     def _block_seconds(self) -> int:
         """How long each block is, or 0 to keep the recording whole."""
@@ -1794,6 +1860,7 @@ class Job:
             # fill the log with the same few lines.
             held: List[str] = []
             waiting = False
+            noise = _PictureNoise()
             assert lines is not None
             for line in lines:
                 if self._cancel.is_set():
@@ -1838,6 +1905,13 @@ class Job:
                 if line.startswith("ERROR:"):
                     last_error = line
                 if "Writing '%(" in line or not line:
+                    continue
+                if noise.check(line):
+                    if not noise.told:
+                        noise.told = True
+                        self.log("ffmpeg found pictures in the stream it can't read. On Twitch that's an "
+                                 "ad break. ClipClaw leaves those pictures out of the recording, and "
+                                 "leaves ffmpeg's messages about them out of this log.")
                     continue
                 if waiting and not (d or line.startswith("ERROR:")):
                     held.append(line)
