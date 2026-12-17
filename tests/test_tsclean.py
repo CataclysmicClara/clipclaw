@@ -187,3 +187,13 @@ def test_read_slice_spots_impossible_headers():
     assert tsclean.read_slice(_idr(deblock=5), SPS, PPS) is None
     with pytest.raises(tsclean._Unknown):
         tsclean.read_slice(_idr()[:2], SPS, PPS, complete=False)
+
+
+def test_only_the_oldest_held_sound_goes_when_too_much_is_held():
+    cleaner = TsCleaner()
+    cleaner._video = 256
+    cleaner._group = tsclean._Group(1000, 1000)
+    cleaner._held = [tsclean._Pes(257, 2000 + k, None) for k in range(tsclean.MAX_HELD + 5)]
+    cleaner._release(cleaner._group.start, oldest=5)
+    assert len(cleaner._held) == tsclean.MAX_HELD
+    assert cleaner._held[0].pts == 2005

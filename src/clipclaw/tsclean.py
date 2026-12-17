@@ -565,7 +565,7 @@ class TsCleaner:
         if self._group is None:
             return self._release(None)
         if len(self._held) > MAX_HELD:
-            return self._release(None, oldest=len(self._held) - MAX_HELD)
+            return self._release(self._group.start, oldest=len(self._held) - MAX_HELD)
         return b""
 
     # -- checking -----------------------------------------------------
