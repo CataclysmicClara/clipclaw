@@ -59,6 +59,7 @@ The log box says in plain words what yt-dlp is doing, for example "Asking YouTub
 | Convert with ffmpeg when it ends | Off | Only applies to live streams. Converts the `.ts` recording once it ends, following the options above it. |
 | Split into blocks of [10] minutes | Off, 10 | Only applies to live streams. Saves the recording as numbered blocks of about that many minutes (1 to 720), which join back with nothing missing or repeated (see below). |
 | Save the blocks as MP4 | On | Only applies to blocks. Copies each finished block into an MP4 (`-c copy`, nothing re-encoded) with its timestamps starting at 0. Unticked, the blocks stay MPEG-TS. |
+| Also join the blocks into one file when it ends | Off | Only applies to blocks. Once every block is finished, copies them one after the other into one more file with ffmpeg's concat demuxer (`-c copy`). The blocks are kept (see below). |
 | Convert leftover recordings (button) | | Finds live recordings in the Save to folder that stopped before they were converted, and converts them (see below). |
 | Audio language | Original language | Picks the audio track in that language when a video has more than one, for example a YouTube video with dubbed audio. If a video has no track in that language, you get the original audio and the log says so. Also applies to Audio only. |
 | Burn in subtitles | Off, English | Draws the subtitles in that language into the picture, so they show in every player. This re-encodes the video (see below). If a video has no subtitles in that language, it's saved without them and the log says so. Not available with Audio only. |
@@ -163,6 +164,21 @@ With **Save the blocks as MP4** unticked, step 3 writes `.ts` instead. `tests/te
 - **From the start:** recorded into one file as usual, then cut into blocks with the same command reading that file. Each block's sound is picked from that whole file, then the file is deleted. YouTube sends the video and audio of these separately, and yt-dlp can only join them into a file, not into its output. If ffmpeg can't cut it, the recording is kept whole.
 
 A `%` in a title is doubled for the segment muxer. If blocks with that name are already in the folder, the new ones are called `Title [id] (2) 001.mp4`. With **Convert with ffmpeg when it ends**, each finished block is converted on its own. A `|` in a name is fine: ffmpeg's `concat:` splits on it, so such a block is hard-linked (or copied) into the temp folder first.
+
+#### Joining the blocks into one file
+
+With **Also join the blocks into one file when it ends** ticked, `Job._join_blocks` runs once every block is finished, in `_run_live` and, for each recording's blocks, in `convert_leftovers`. It writes a list for ffmpeg's concat demuxer (`write_concat_list`) and copies the blocks into one file:
+
+```
+ffmpeg -f concat -safe 0 -i joining.txt -map 0 -c copy -movflags +faststart "Title [id].mp4"
+```
+
+- **Each block gets a `duration` line**, the time from its first picture to the end of its last (`video_span`, from ffprobe's packet times). Left to itself, the concat demuxer starts each file where the one before ends, and an MP4 block ends with its sound, which runs up to one AAC frame past the last picture. That put a gap of about 11 ms into the sound at every join, and the gaps add up. With the picture lengths, the joined file has every picture and AAC frame of the stream at the same time as in the stream itself, to the microsecond. Checked on a 40-second test stream in 10 blocks, MP4 and `.ts`, and on a real Twitch recording in 4 blocks of 2 minutes with an ad break left out.
+- **Named after the first block without its number** (`joined_name`): `Title [id] 001.mp4` gives `Title [id].mp4`, and `Title [id] 001 [1080p50].mp4` gives `Title [id] [1080p50].mp4`. `.ts` blocks join into an MP4, so `find_leftovers` never takes the joined file for an unfinished recording. If MP4 can't hold the streams, it's tried again as MKV.
+- **Joined before converting.** Blocks that were each re-encoded don't join exactly: each 1080p50 block's AAC starts with the encoder's priming frame, which the MP4 edit list hides, but the concat demuxer copies it in, so every join got an extra 21 ms of sound. So the copied blocks are joined first, and the joined file then goes through `_convert_recording` with the blocks.
+- One block, blocks of different kinds (one kept as `.ts` among MP4s), and ffmpeg errors leave the blocks as they are and log why. Cancel deletes the half-joined file and keeps the blocks.
+
+`tests/test_live.py` checks the joined file against the stream picture by picture and frame by frame, for MP4 and `.ts` blocks, for an MP3 conversion (no gaps between MP3 frames), and for Convert leftover recordings.
 
 #### Convert leftover recordings
 

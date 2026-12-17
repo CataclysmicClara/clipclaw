@@ -654,3 +654,140 @@ def test_a_whole_recording_is_cleaned_when_it_ends(tmp_path):
     mp4 = tmp_path / "Other [y].mp4"
     mp4.write_bytes(b"x")
     assert job._clean_recording(mp4, tmpdir) == mp4
+
+
+# ---------------------------------------------------------------- joining
+
+def _check_joined(joined, source):
+    """joined holds every picture of source from the first one on, and
+    every bit of its sound from there, at the same times counted from
+    that first picture, with no gap or overlap at the joins."""
+    sv, sa = _times(source, "v"), _times(source, "a")
+    jv, ja = _times(joined, "v"), _times(joined, "a")
+    first = min(p for p, _, _ in sv)
+    want_v = sorted(round(p - first, 3) for p, _, _ in sv)
+    got_v = sorted(round(p, 3) for p, _, _ in jv)
+    assert got_v == want_v
+    want_a = [round(p - first, 3) for p, _, _ in sa if p >= first - 0.0005]
+    assert [round(p, 3) for p, _, _ in ja] == want_a
+    assert "K" in jv[0][2]
+
+
+def test_joined_names(tmp_path):
+    assert downloader.joined_name(Path("Stream 100% [abc] 001.mp4")) == "Stream 100% [abc].mp4"
+    assert downloader.joined_name(Path("Show 2024 [x] 012 [1080p50].mp4")) == "Show 2024 [x] [1080p50].mp4"
+    assert downloader.joined_name(Path("Talk [y] 001.mp3")) == "Talk [y].mp3"
+    # MPEG-TS blocks join into an MP4.
+    assert downloader.joined_name(Path("Live 100 [z] 001.ts")) == "Live 100 [z].mp4"
+    assert Settings().live_join is False
+
+
+def test_concat_list_quotes_names(tmp_path):
+    listfile = tmp_path / "list.txt"
+    downloader.write_concat_list([(tmp_path / "it's 001.mp4", 4.0), (tmp_path / "b 002.mp4", None)], listfile)
+    assert listfile.read_text(encoding="utf-8").splitlines() == [
+        f"file '{tmp_path}/it'\\''s 001.mp4'", "duration 4.000000", f"file '{tmp_path}/b 002.mp4'"]
+
+
+@needs_ffmpeg
+def test_blocks_are_joined_into_one_file(tmp_path, monkeypatch):
+    job, source, out, logs, progress = _block_job(tmp_path, monkeypatch, "end", live_join=True)
+    files = job.run("https://example.com/live")
+    assert [f.name for f in files] == [f"Stream 100% [abc] 00{n}.mp4" for n in (1, 2, 3)] + [
+        "Stream 100% [abc].mp4"]
+    assert sorted(p.name for p in out.iterdir()) == sorted(f.name for f in files)
+    # The blocks are kept as they were, and the joined file is exact.
+    _check_blocks_line_up(files[:3], source)
+    _check_joined(files[3], source)
+    assert "Joining the 3 blocks into Stream 100% [abc].mp4." in logs
+    assert logs[-1] == "Joined the blocks into Stream 100% [abc].mp4."
+    assert "Joining the blocks" in " ".join(progress)
+
+
+@needs_ffmpeg
+def test_mpegts_blocks_join_into_an_mp4_that_isnt_a_leftover(tmp_path, monkeypatch):
+    job, source, out, logs, _ = _block_job(tmp_path, monkeypatch, "end", live_join=True, live_mp4=False)
+    files = job.run("https://example.com/live")
+    assert [f.name for f in files] == [f"Stream 100% [abc] 00{n}.ts" for n in (1, 2, 3)] + [
+        "Stream 100% [abc].mp4"]
+    _check_joined(files[3], source)
+    _, whole = downloader.find_leftovers(out, job.tools.ffprobe)
+    assert files[3] not in whole
+
+
+@needs_ffmpeg
+def test_the_joined_file_is_converted_like_the_blocks(tmp_path, monkeypatch):
+    """Joined before converting, then converted once, so the sound has no
+    encoder gaps at the joins."""
+    job, source, out, logs, _ = _block_job(
+        tmp_path, monkeypatch, "end", live_join=True, live_convert=True, audio_only=True,
+    )
+    files = job.run("https://example.com/live")
+    assert [f.name for f in files] == [f"Stream 100% [abc] 00{n}.mp3" for n in (1, 2, 3)] + [
+        "Stream 100% [abc].mp3"]
+    assert sorted(p.name for p in out.iterdir()) == sorted(f.name for f in files)
+    a = _times(files[3], "a")
+    steps = {round(b[0] - x[0], 4) for x, b in zip(a, a[1:])}
+    assert steps == {round(1152 / 48000, 4)}
+
+
+@needs_ffmpeg
+def test_one_block_or_mixed_blocks_arent_joined(tmp_path, monkeypatch):
+    job, source, out, logs, _ = _block_job(tmp_path, monkeypatch, "end", live_join=True)
+    tmpdir = tmp_path / "tmp"
+    tmpdir.mkdir()
+    a, b = out / "Show [x] 001.mp4", out / "Show [x] 002.ts"
+    shutil.copy(source, a)
+    shutil.copy(source, b)
+    assert job._join_blocks([a], tmpdir) is None
+    assert logs[-1] == "Only one block, so there's nothing to join."
+    assert job._join_blocks([a, b], tmpdir) is None
+    assert logs[-1] == ("Couldn't join the blocks: they aren't all the same kind of file. "
+                        "The blocks are kept.")
+    # ffmpeg can't read them: the blocks are kept, nothing else is left.
+    c, d = out / "Bad [y] 001.mp4", out / "Bad [y] 002.mp4"
+    c.write_bytes(b"not a video")
+    d.write_bytes(b"not a video")
+    assert job._join_blocks([c, d], tmpdir) is None
+    assert logs[-1].startswith("Couldn't join the blocks (") and logs[-1].endswith("The blocks are kept.")
+    assert c.exists() and d.exists() and not (out / "Bad [y].mp4").exists()
+    assert list(tmpdir.iterdir()) == []
+
+
+@needs_ffmpeg
+def test_convert_leftover_recordings_joins_the_blocks(tmp_path):
+    ffmpeg, ffprobe = Path(shutil.which("ffmpeg")), Path(shutil.which("ffprobe"))
+    source = tmp_path / "source.ts"
+    _make_stream(source)
+    out = tmp_path / "out"
+    out.mkdir()
+    subprocess.run(downloader.build_segment_command(ffmpeg, str(source), out / "Show [x]", ".part.ts", 4),
+                   check=True, capture_output=True)
+    job = Job(Tools(FAKE, ffmpeg, ffprobe), Settings(output_dir=str(out), live_join=True),
+              log=lambda line: None, progress=lambda *a: None)
+    files = job.convert_leftovers()
+    assert [f.name for f in files] == [f"Show [x] 00{n}.mp4" for n in (1, 2, 3)] + ["Show [x].mp4"]
+    _check_blocks_line_up(files[:3], source)
+    _check_joined(files[3], source)
+
+
+def test_join_box_goes_with_blocks(tmp_path, monkeypatch):
+    tk = pytest.importorskip("tkinter")
+    monkeypatch.setenv("CLIPCLAW_CONFIG_DIR", str(tmp_path))
+    from clipclaw import gui, settings as settings_mod
+
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display")
+    try:
+        app = gui.App(root)
+        assert app.live_join_cb.instate(["disabled"])
+        app.live_split_var.set(True)
+        app.live_join_var.set(True)
+        app._on_option_change()
+        assert app.live_join_cb.instate(["!disabled"])
+        assert settings_mod.load().live_join is True
+        assert app.live_join_cb in app.live_opts
+    finally:
+        root.destroy()

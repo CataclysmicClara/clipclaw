@@ -350,24 +350,32 @@ class App:
             command=self._on_option_change,
         )
         self.live_mp4_cb.grid(row=10, column=0, columnspan=3, sticky="w", padx=(44, 0), pady=(4, 0))
+        self.live_join_var = tk.BooleanVar(value=self.settings.live_join)
+        self.live_join_cb = ttk.Checkbutton(
+            opt_box, text="Also join the blocks into one file when it ends", variable=self.live_join_var,
+            command=self._on_option_change,
+        )
+        self.live_join_cb.grid(row=11, column=0, columnspan=3, sticky="w", padx=(44, 0), pady=(4, 0))
         self.leftovers_btn = ttk.Button(
             opt_box, text="Convert leftover recordings", command=self.convert_leftovers,
         )
-        self.leftovers_btn.grid(row=11, column=0, columnspan=3, sticky="w", padx=(22, 0), pady=(6, 0))
+        self.leftovers_btn.grid(row=12, column=0, columnspan=3, sticky="w", padx=(22, 0), pady=(6, 0))
         live_note = ttk.Label(
             opt_box,
             text="Saved as MPEG-TS (.ts), which plays even if the recording stops early. Converting "
             "follows the options above: a 1080p50 MP4, an MP3 or M4A, or else an MP4 with the "
             "streams copied as they are. Blocks start on a keyframe, so they can run a few seconds "
             "over or under, and they line up end to end in an editor with nothing missing or "
-            "repeated. MP4 blocks are copied, not re-encoded. Convert leftover recordings converts "
-            "the recordings in the Save to folder that stopped before they were converted.",
+            "repeated. MP4 blocks are copied, not re-encoded. Joining copies the finished blocks "
+            "into one more file, also without re-encoding, and keeps the blocks. Convert leftover "
+            "recordings converts the recordings in the Save to folder that stopped before they were "
+            "converted.",
             foreground=GREY,
             wraplength=1,
         )
-        live_note.grid(row=12, column=0, columnspan=3, sticky="w", padx=(22, 0), pady=(4, 0))
+        live_note.grid(row=13, column=0, columnspan=3, sticky="w", padx=(22, 0), pady=(4, 0))
         self.live_opts = [start_label, from_now, from_start, wait_cb, convert_cb, split_row,
-                          self.live_mp4_cb, self.leftovers_btn, live_note]
+                          self.live_mp4_cb, self.live_join_cb, self.leftovers_btn, live_note]
         for w in self.live_opts:
             w.grid_remove()
         self.live_hint, self.live_note = live_hint, live_note
@@ -379,18 +387,18 @@ class App:
         # (see _fit_options), so opening it only makes the
         # window taller: it never gets wider and nothing above moves.
         adv_bar = ttk.Frame(opt_box)
-        adv_bar.grid(row=13, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        adv_bar.grid(row=14, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self.adv_btn = ttk.Button(adv_bar, command=self._toggle_advanced, width=24)
         self.adv_btn.pack(side="left")
         self.adv_summary = ttk.Label(adv_bar, foreground="#666")
         self.adv_summary.pack(side="left", padx=(10, 0))
         adv = ttk.Frame(opt_box)
-        adv.grid(row=14, column=0, columnspan=3, sticky="w")
+        adv.grid(row=15, column=0, columnspan=3, sticky="w")
         self.adv_frame = adv
         # Never hidden, no height: holds the Options box at the width
         # Advanced options needs, even while it's closed.
         self.adv_room = ttk.Frame(opt_box, width=1, height=1)
-        self.adv_room.grid(row=15, column=0, columnspan=3, sticky="w")
+        self.adv_room.grid(row=16, column=0, columnspan=3, sticky="w")
         # Any spare width goes to the last column, so the first two stay
         # as narrow as their own widgets.
         opt_box.columnconfigure(2, weight=1)
@@ -859,7 +867,7 @@ class App:
         enable([self.best_rb, self.mp4_rb], not audio and not self.convert_var.get())
         enable([self.mp3_rb, self.m4a_rb], audio)
         enable([self.section_cb], not live)
-        enable([self.live_minutes_box, self.live_mp4_cb], self.live_split_var.get())
+        enable([self.live_minutes_box, self.live_mp4_cb, self.live_join_cb], self.live_split_var.get())
         enable([self.start_entry, self.end_entry], self.section_var.get() and not live)
         # "readonly" keeps the box a drop-down list when it's enabled.
         self.cookies_box.state(["!disabled", "readonly"] if self.cookies_on_var.get() else ["disabled"])
@@ -888,6 +896,7 @@ class App:
         self.settings.live_convert = self.live_convert_var.get()
         self.settings.live_split = self.live_split_var.get()
         self.settings.live_mp4 = self.live_mp4_var.get()
+        self.settings.live_join = self.live_join_var.get()
         try:
             minutes = int(self.live_minutes_var.get().strip())
         except ValueError:

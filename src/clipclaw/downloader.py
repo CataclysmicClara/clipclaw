@@ -1058,6 +1058,70 @@ def build_block_copy_command(ffmpeg: Path, src: Path, dst: Path) -> List[str]:
     return cmd + [str(dst)]
 
 
+# The block number in a finished block's name: "Title [id] 001.mp4" or,
+# once converted, "Title [id] 001 [1080p50].mp4".
+BLOCK_NUMBER_RE = re.compile(r" \d{3,}(?=(?: \[[^\]]*\])*$)")
+
+
+def joined_name(first: Path) -> str:
+    """The name of the file the blocks are joined into: the first block's
+    name without its number. MPEG-TS blocks are joined into an MP4, so
+    Convert leftover recordings never takes the joined file for a
+    recording that stopped partway."""
+    stem = BLOCK_NUMBER_RE.sub("", first.stem, count=1)
+    ext = ".mp4" if first.suffix.lower() == ".ts" else first.suffix
+    return stem + ext
+
+
+def video_span(ffprobe: Path, path: Path) -> Optional[float]:
+    """How long path's pictures last, from when the first one is shown to
+    when the last one ends. None if it has no video or ffprobe can't
+    read it."""
+    try:
+        result = subprocess.run(
+            [str(ffprobe), "-v", "error", "-select_streams", "v:0",
+             "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", str(path)],
+            capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+            timeout=600, creationflags=_no_window(), check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    first = end = None
+    for line in result.stdout.splitlines():
+        try:
+            pts, dur = (float(x) for x in line.split(",")[:2])
+        except ValueError:
+            continue
+        first = pts if first is None else min(first, pts)
+        end = pts + dur if end is None else max(end, pts + dur)
+    if first is None or end is None or end <= first:
+        return None
+    return end - first
+
+
+def write_concat_list(files: List[Tuple[Path, Optional[float]]], dst: Path) -> None:
+    """A list for ffmpeg's concat demuxer: each file, with how long it
+    lasts when that's known. Inside single quotes only a quote needs
+    escaping, written as '\\''."""
+    lines = []
+    for f, duration in files:
+        name = str(f.resolve()).replace("'", "'\\''")
+        lines.append(f"file '{name}'")
+        if duration is not None:
+            lines.append(f"duration {duration:.6f}")
+    dst.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def build_concat_command(ffmpeg: Path, listfile: Path, dst: Path) -> List[str]:
+    """The files in listfile (see write_concat_list) copied one after the
+    other into dst, not re-encoded."""
+    cmd = [str(ffmpeg), "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+           "-f", "concat", "-safe", "0", "-i", str(listfile), "-map", "0", "-c", "copy"]
+    if dst.suffix.lower() in (".mp4", ".m4a"):
+        cmd += ["-movflags", "+faststart"]
+    return cmd + ["-progress", "pipe:1", "-nostats", str(dst)]
+
+
 def find_leftovers(folder: Path, ffprobe: Path) -> Tuple[Dict[Path, List[Path]], List[Path]]:
     """Live recordings in folder that were never finished or converted:
     blocks still as the segment muxer wrote them ("Title 001.part.ts"),
@@ -1598,6 +1662,12 @@ class Job:
             if self._block_seconds() and self.settings.live_from_start:
                 # Recorded whole (see _record): cut it up now.
                 recorded = [b for f in recorded for b in self._split_recording(f, tmpdir)]
+            if self._block_seconds() and self.settings.live_join:
+                # Joined before converting, so the join is exact; the
+                # joined file is then converted like the blocks.
+                joined = self._join_blocks(recorded, tmpdir)
+                if joined:
+                    recorded = recorded + [joined]
             if not self.settings.live_convert:
                 return recorded
             results = []
@@ -1645,7 +1715,12 @@ class Job:
                 self.log(f"Finishing {len(raw)} block{'s' if len(raw) != 1 else ''} of {base.name}.")
                 self.progress(f"Finishing the blocks of {base.name}", None)
                 finisher = _BlockFinisher(self, base, RAW_BLOCK + raw[0].suffix, ".mp4", tmpdir)
-                files += finisher.finish()
+                finished = finisher.finish()
+                files += finished
+                if s.live_join:
+                    joined = self._join_blocks(finished, tmpdir)
+                    if joined:
+                        files.append(joined)
             for f in whole:
                 files.append(self._clean_recording(self._name_by_content(f), tmpdir))
             for i, src in enumerate(files):
@@ -1661,6 +1736,71 @@ class Job:
                     self.log(f"Couldn't convert {src.name} ({exc}). It's kept as it is.")
                     results.append(src)
         return results
+
+    def _join_blocks(self, blocks: List[Path], tmpdir: Path) -> Optional[Path]:
+        """Copy the finished blocks one after the other into one more file
+        (see joined_name), without re-encoding. The blocks are kept. This
+        runs before anything is converted: blocks that were each
+        re-encoded don't join exactly, because each one's sound starts
+        with a few hundredths of a second the encoder adds. The joined
+        file is converted afterwards, like the blocks.
+
+        Each block is given the length of its pictures, so the next one
+        starts exactly where they end, as it does when the blocks are laid
+        end to end in an editor. Left to itself, ffmpeg's concat demuxer
+        counts the sound that runs a few thousandths of a second past an
+        MP4 block's last picture, and every join adds a little gap.
+
+        Returns the joined file, or None if there's nothing to join or it
+        couldn't be done. Only Cancel is raised."""
+        if len(blocks) < 2:
+            if blocks and self._block_seconds():
+                self.log("Only one block, so there's nothing to join.")
+            return None
+        if len({b.suffix.lower() for b in blocks}) > 1:
+            self.log("Couldn't join the blocks: they aren't all the same kind of file. The blocks are kept.")
+            return None
+        dst = unique_path(blocks[0].with_name(joined_name(blocks[0])))
+        self.log(f"Joining the {len(blocks)} blocks into {dst.name}.")
+        listfile = tmpdir / "joining.txt"
+        parts: List[Path] = []
+        try:
+            spans = []
+            for b in blocks:
+                if self._cancel.is_set():
+                    raise Cancelled()
+                self.progress(f"Measuring {b.name}", None)
+                spans.append((b, video_span(self.tools.ffprobe, b)))
+            write_concat_list(spans, listfile)
+            total = sum(d for _, d in spans if d)
+            part = tmpdir / f"joining{dst.suffix}"
+            parts.append(part)
+            error = self._run_ffmpeg(build_concat_command(self.tools.ffmpeg, listfile, part), part,
+                                     "Joining the blocks", total)
+            if error and dst.suffix == ".mp4" and blocks[0].suffix.lower() == ".ts":
+                # Something MP4 can't hold: MKV takes any codec.
+                dst = unique_path(dst.with_suffix(".mkv"))
+                part = part.with_suffix(".mkv")
+                parts.append(part)
+                error = self._run_ffmpeg(build_concat_command(self.tools.ffmpeg, listfile, part), part,
+                                         "Joining the blocks", total)
+            if error:
+                self.log(f"Couldn't join the blocks ({error}). The blocks are kept.")
+                return None
+            os.replace(part, dst)
+        except Cancelled:
+            self.log("Stopped joining the blocks. The blocks are kept.")
+            raise
+        except OSError as exc:
+            self.log(f"Couldn't join the blocks ({exc}). The blocks are kept.")
+            return None
+        finally:
+            listfile.unlink(missing_ok=True)
+            for part in parts:
+                part.unlink(missing_ok=True)
+        self.progress("Done", 100.0)
+        self.log(f"Joined the blocks into {dst.name}.")
+        return dst
 
     def _clean_recording(self, path: Path, tmpdir: Path) -> Path:
         """Run a whole MPEG-TS recording through a TsCleaner (see
