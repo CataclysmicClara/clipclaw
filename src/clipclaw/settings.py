@@ -54,6 +54,9 @@ class Settings:
     # with nothing missing or repeated.
     live_split: bool = False
     live_split_minutes: int = 10
+    # Save each block as an MP4 (the streams copied, not re-encoded),
+    # which editors like EDIUS read more readily than MPEG-TS.
+    live_mp4: bool = True
     # Advanced options open or closed in the window.
     show_advanced: bool = False
     # The list of tools and their versions open or closed.

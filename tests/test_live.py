@@ -328,12 +328,15 @@ def test_block_names(tmp_path):
 
 
 def _make_stream(path, seconds=12):
-    """An MPEG-TS stream with a keyframe every second, like a live stream."""
+    """An MPEG-TS stream with a keyframe every second and B-frames, like a
+    live stream. The B-frames store each picture a little ahead of when
+    it's shown, which is what puts sound from before a block's first
+    picture into the block when the segment muxer cuts it."""
     subprocess.run(
         ["ffmpeg", "-v", "error", "-y",
          "-f", "lavfi", "-i", "testsrc=size=160x90:rate=25",
          "-f", "lavfi", "-i", "sine=sample_rate=48000",
-         "-t", str(seconds), "-c:v", "libx264", "-preset", "ultrafast", "-g", "25", "-sc_threshold", "0",
+         "-t", str(seconds), "-c:v", "libx264", "-preset", "ultrafast", "-bf", "2", "-g", "25", "-sc_threshold", "0",
          "-c:a", "aac", "-f", "mpegts", str(path)],
         check=True,
     )
@@ -348,21 +351,47 @@ def _packets(path, stream):
     return [line.split(",") for line in out.split() if line]
 
 
-def _check_blocks_join(blocks, source):
-    """Every packet of source is in exactly one block, in order, and each
-    block starts with a keyframe."""
-    for stream in ("v", "a"):
-        joined = []
-        for b in blocks:
-            packets = _packets(b, stream)
-            assert packets, (b, stream)
-            if stream == "v":
-                assert "K" in packets[0][2], f"{b.name} doesn't start on a keyframe"
-            if joined:
-                last_pts, last_duration = int(joined[-1][0]), int(joined[-1][1])
-                assert int(packets[0][0]) == last_pts + last_duration, f"gap or overlap before {b.name}"
-            joined += packets
-        assert len(joined) == len(_packets(source, stream))
+def _times(path, stream):
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", stream,
+         "-show_entries", "packet=pts_time,duration_time,flags", "-of", "csv=p=0", str(path)],
+        capture_output=True, text=True, check=True,
+    ).stdout
+    rows = [line.split(",")[:3] for line in out.split() if line]
+    return [(float(pts), float(dur), flags) for pts, dur, flags in rows]
+
+
+AAC_FRAME = 1024 / 48000
+
+
+def _check_blocks_line_up(blocks, source):
+    """Laid end to end by their pictures, as an editor lays clips on a
+    timeline, the finished blocks hold every picture of source and every
+    bit of its sound from the first picture on, once each, with no gap.
+    Each block starts with a keyframe, and its sound starts with it, at
+    most one AAC frame later."""
+    sv, sa = _times(source, "v"), _times(source, "a")
+    first_picture = min(p for p, _, _ in sv)
+    timeline = 0.0
+    sound_end = None
+    pictures = sounds = 0
+    for b in blocks:
+        v, a = _times(b, "v"), _times(b, "a")
+        assert "K" in v[0][2], f"{b.name} doesn't start on a keyframe"
+        start = min(p for p, _, _ in v)
+        lead = a[0][0] - start
+        assert -0.001 <= lead < AAC_FRAME + 0.001, f"{b.name}'s sound starts {lead:.4f}s from its picture"
+        if sound_end is not None:
+            assert abs(timeline + lead - sound_end) < 0.002, f"gap or overlap in the sound before {b.name}"
+        # Counted from the number of AAC frames: ffprobe shortens the last
+        # one of an MP4 by the gap before the first.
+        sound_end = timeline + lead + len(a) * AAC_FRAME
+        timeline += max(p + d for p, d, _ in v) - start
+        pictures += len(v)
+        sounds += len(a)
+    assert pictures == len(sv)
+    assert sounds == len([p for p in sa if p[0] >= first_picture])
+    assert abs(timeline - (max(p + d for p, d, _ in sv) - first_picture)) < 0.002
 
 
 # A stand-in for yt-dlp writing a recording to its output: it says what
@@ -413,27 +442,58 @@ def _block_job(tmp_path, monkeypatch, mode, **settings):
 def test_blocks_are_saved_while_recording(tmp_path, monkeypatch):
     job, source, out, logs, progress = _block_job(tmp_path, monkeypatch, "end")
     files = job.run("https://example.com/live")
-    assert [f.name for f in files] == ["Stream 100% [abc] 001.ts", "Stream 100% [abc] 002.ts",
-                                       "Stream 100% [abc] 003.ts"]
+    assert [f.name for f in files] == ["Stream 100% [abc] 001.mp4", "Stream 100% [abc] 002.mp4",
+                                       "Stream 100% [abc] 003.mp4"]
     assert sorted(p.name for p in out.iterdir()) == [f.name for f in files]
-    _check_blocks_join(files, source)
+    _check_blocks_line_up(files, source)
+    assert "Saving it in 0-minute blocks: Stream 100% [abc] 001.mp4, Stream 100% [abc] 002.mp4 and so on." in logs
     assert "Saved 3 blocks." in logs
     assert not any("Destination: -" in line for line in logs)
-    assert "Recording  0:12  " in progress[-1]
+    assert "Recording  0:12  " in progress[-2]
+    assert progress[-1] == "Finishing the blocks"
+
+
+@needs_ffmpeg
+def test_blocks_can_stay_mpegts(tmp_path, monkeypatch):
+    job, source, out, logs, _ = _block_job(tmp_path, monkeypatch, "end", live_mp4=False)
+    files = job.run("https://example.com/live")
+    assert [f.name for f in files] == [f"Stream 100% [abc] 00{n}.ts" for n in (1, 2, 3)]
+    assert sorted(p.name for p in out.iterdir()) == [f.name for f in files]
+    _check_blocks_line_up(files, source)
 
 
 @needs_ffmpeg
 def test_stop_recording_keeps_the_blocks(tmp_path, monkeypatch):
     job, source, out, logs, _ = _block_job(tmp_path, monkeypatch, "run")
     t, result = _run_in_thread(job)
-    _wait_for(lambda: any(p.name.endswith("003.ts") for p in out.iterdir()))
+    _wait_for(lambda: any(p.name.endswith("003.part.ts") for p in out.iterdir()))
     time.sleep(0.5)
     job.stop_recording()
     t.join(30)
     files = result.get("files")
-    assert files and len(files) == 3, result
-    _check_blocks_join(files, source)
+    assert files and [f.suffix for f in files] == [".mp4"] * 3, result
+    _check_blocks_line_up(files, source)
     assert logs[-1] == "Stopped recording."
+
+
+@needs_ffmpeg
+def test_cancel_leaves_the_blocks_for_convert_leftovers(tmp_path, monkeypatch):
+    job, source, out, logs, _ = _block_job(tmp_path, monkeypatch, "run")
+    t, result = _run_in_thread(job)
+    _wait_for(lambda: any(p.name.endswith("003.part.ts") for p in out.iterdir()))
+    time.sleep(0.5)
+    job.cancel()
+    t.join(30)
+    assert isinstance(result.get("error"), downloader.Cancelled), result
+    left = sorted(p.name for p in out.iterdir() if p.is_file())
+    assert left and left[-1].endswith("003.part.ts"), left
+    assert any("Convert leftover recordings" in line for line in logs)
+    # Convert leftover recordings finishes them, so they still line up.
+    again = Job(job.tools, Settings(output_dir=str(out)), log=logs.append, progress=lambda *a: None)
+    files = again.convert_leftovers()
+    assert [f.name for f in files] == [f"Stream 100% [abc] 00{n}.mp4" for n in (1, 2, 3)]
+    assert sorted(p.name for p in out.iterdir() if p.is_file()) == [f.name for f in files]
+    _check_blocks_line_up(files, source)
 
 
 @needs_ffmpeg
@@ -458,16 +518,56 @@ def test_recording_from_the_start_is_cut_into_blocks_when_it_ends(tmp_path):
               Settings(output_dir=str(tmp_path), live_split=True, live_from_start=True),
               log=logs.append, progress=lambda *a: None, live=True)
     job._block_seconds = lambda: 4
-    blocks = job._split_recording(rec)
-    assert [b.name for b in blocks] == [f"Show [abc] 00{n}.ts" for n in (1, 2, 3)]
+    tmpdir = tmp_path / "tmp"
+    tmpdir.mkdir()
+    blocks = job._split_recording(rec, tmpdir)
+    assert [b.name for b in blocks] == [f"Show [abc] 00{n}.mp4" for n in (1, 2, 3)]
     assert not rec.exists()
-    _check_blocks_join(blocks, source)
+    assert not list(tmp_path.glob("*.part.ts"))
+    _check_blocks_line_up(blocks, source)
     # ffmpeg can't read it: the recording is kept whole.
     bad = tmp_path / "Bad [xyz].ts"
     bad.write_bytes(b"not a video")
-    assert job._split_recording(bad) == [bad]
+    assert job._split_recording(bad, tmpdir) == [bad]
     assert bad.exists() and not list(tmp_path.glob("Bad [[]xyz[]] 0*"))
     assert logs[-1].startswith("Couldn't cut the recording into blocks")
+
+
+@needs_ffmpeg
+def test_convert_leftover_recordings(tmp_path):
+    ffmpeg, ffprobe = Path(shutil.which("ffmpeg")), Path(shutil.which("ffprobe"))
+    source = tmp_path / "source.ts"
+    _make_stream(source)
+    out = tmp_path / "out"
+    out.mkdir()
+    # Blocks the segment muxer wrote, never finished; a whole recording;
+    # yt-dlp's unfinished file; and things that aren't recordings.
+    subprocess.run(downloader.build_segment_command(ffmpeg, str(source), out / "Show | x", ".part.ts", 4),
+                   check=True, capture_output=True)
+    shutil.copy(source, out / "Whole [a].ts")
+    shutil.copy(source, out / "Cut off [b].mp4.part")
+    (out / "notes.ts").write_text("not a video")
+    (out / "Done [c].mp4").write_bytes(b"x")
+    blocks, whole = downloader.find_leftovers(out, ffprobe)
+    assert {k.name: [p.name for p in v] for k, v in blocks.items()} == {
+        "Show | x": [f"Show | x 00{n}.part.ts" for n in (1, 2, 3)]}
+    assert [p.name for p in whole] == ["Cut off [b].mp4.part", "Whole [a].ts"]
+
+    logs = []
+    job = Job(Tools(FAKE, ffmpeg, ffprobe), Settings(output_dir=str(out)), log=logs.append,
+              progress=lambda *a: None)
+    files = job.convert_leftovers()
+    assert [f.name for f in files] == [
+        "Show | x 001.mp4", "Show | x 002.mp4", "Show | x 003.mp4", "Cut off [b].mp4", "Whole [a].mp4"]
+    _check_blocks_line_up(files[:3], source)
+    assert sorted(p.name for p in out.iterdir() if p.is_file()) == sorted(
+        [f.name for f in files] + ["notes.ts", "Done [c].mp4"])
+    assert job.convert_leftovers() == []
+    assert logs[-1] == f"No leftover recordings in {out}."
+
+
+def test_blocks_are_mp4_by_default():
+    assert Settings().live_mp4 is True
 
 
 def test_block_minutes_box(tmp_path, monkeypatch):
