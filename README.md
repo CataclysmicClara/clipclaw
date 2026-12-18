@@ -328,7 +328,12 @@ python -s -m pip install ... -- browser-cookie3
 - `browser-cookie3` lets Instaloader's `--load-cookies` read a browser. If it won't install, the log says so and the rest still goes in.
 - Everything goes into `pylib.new`, which replaces `pylib` only once pip has finished. A failed update leaves the old copy working.
 - On each check, ClipClaw asks PyPI's JSON API for the newest version of each one and compares it with the `.dist-info` folders in `pylib`. pip only runs when one is missing or out of date.
-- If the Python ClipClaw runs on has no pip (some Linux system Pythons), the three show as missing and yt-dlp gets every link.
+- The Python ClipClaw runs on may have no pip. pipx 1.21 builds its environments with uv when uv is installed (or `PIPX_DEFAULT_BACKEND=uv`), and uv seeds no pip; some Linux system Pythons ship without it too. `pip_runner` then picks, in order:
+  1. `python -s -m pip`, when `python -m pip --version` works.
+  2. The wheel ensurepip installs pip from: `ensurepip/_bundled/pip-*-py3-none-any.whl` in the standard library, or `/usr/share/python-wheels` where a Linux distribution moved it.
+  3. The newest `py3-none-any` pip wheel listed in `https://pypi.org/pypi/pip/json`, downloaded over HTTPS, checked against the `sha256` digest listed there, and kept in `pip/` next to `pylib`. A download that doesn't match is deleted. The next check reuses the wheel while its hash still matches PyPI's.
+
+  pip runs straight from the wheel, as `python -s <dir>/pip-X-py3-none-any.whl/pip install ...` with the same arguments as above. Nothing is installed into ClipClaw's own environment. If all three fail, the error starts with "pip isn't installed for the Python ClipClaw runs on" and says why, the three show as missing (or keep the copy already in `pylib`), and yt-dlp gets every link.
 
 They're installed in your user folder, not system-wide:
 
@@ -336,7 +341,7 @@ They're installed in your user folder, not system-wide:
 - macOS: `~/Library/Application Support/clipclaw/bin`
 - Linux: `~/.local/share/clipclaw/bin`
 
-gallery-dl, you-get and Instaloader go in `pylib` next to `bin`.
+gallery-dl, you-get and Instaloader go in `pylib` next to `bin`. A pip wheel ClipClaw downloads goes in `pip` next to them.
 
 If you're offline when the app opens, it keeps using the copies it already has. On platforms with no official build (for example 32-bit ARM Linux), it uses whatever is on your `PATH`.
 

@@ -134,6 +134,105 @@ def test_a_failed_update_keeps_the_working_copy(tmp_path, monkeypatch):
     assert not extras.lib_dir().with_name("pylib.new").exists()
 
 
+def _fake_pip_wheel(folder: Path, version: str = "99.0") -> Path:
+    """A wheel holding a pip that only answers --version."""
+    import zipfile
+
+    wheel = folder / f"pip-{version}-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as z:
+        z.writestr("pip/__init__.py", "")
+        z.writestr("pip/__main__.py", f"print('pip {version}')\n")
+    return wheel
+
+
+def test_without_pip_it_runs_the_wheel_that_came_with_python(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLIPCLAW_DATA_DIR", str(tmp_path))
+    wheel = _fake_pip_wheel(tmp_path)
+    monkeypatch.setattr(extras, "has_pip", lambda: False)
+    monkeypatch.setattr(extras, "bundled_pip_wheel", lambda: wheel)
+    monkeypatch.setattr(extras, "pypi_pip_wheel", lambda log: pytest.fail("went to PyPI"))
+    lines = []
+    runner = extras.pip_runner(lines.append)
+    assert runner == [str(wheel / "pip")]
+    assert "no pip" in lines[0]
+    cmd = extras.pip_command(tmp_path, ["gallery-dl"], runner=runner)
+    assert cmd[1:4] == ["-s", str(wheel / "pip"), "install"]
+    assert cmd[cmd.index("--index-url") + 1] == "https://pypi.org/simple"
+
+
+def test_bundled_pip_wheel_is_found():
+    # Python's own ensurepip ships one, unless a Linux distribution moved it.
+    wheel = extras.bundled_pip_wheel()
+    if wheel is not None:
+        assert wheel.name.startswith("pip-") and wheel.is_file()
+
+
+class _FakePyPI:
+    def __init__(self, sha):
+        import json
+
+        self.body = json.dumps({"info": {"version": "99.0"}, "urls": [
+            {"packagetype": "sdist", "filename": "pip-99.0.tar.gz", "url": "https://x/pip.tar.gz",
+             "digests": {"sha256": "0"}},
+            {"packagetype": "bdist_wheel", "filename": "pip-99.0-py3-none-any.whl",
+             "url": "https://files.pythonhosted.org/pip-99.0-py3-none-any.whl", "digests": {"sha256": sha}},
+        ]}).encode()
+
+    def open(self, request, timeout=None):
+        import io
+
+        assert request.full_url == "https://pypi.org/pypi/pip/json"
+        return io.BytesIO(self.body)
+
+
+def _fake_download(source: Path):
+    import hashlib
+    import shutil
+
+    def download(url, dest, label, progress=None):
+        assert url.startswith("https://files.pythonhosted.org/")
+        shutil.copyfile(source, dest)
+        return hashlib.sha256(Path(dest).read_bytes()).hexdigest()
+    return download
+
+
+def test_without_any_pip_it_fetches_one_from_pypi_and_checks_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLIPCLAW_DATA_DIR", str(tmp_path / "data"))
+    import hashlib
+
+    source = _fake_pip_wheel(tmp_path)
+    sha = hashlib.sha256(source.read_bytes()).hexdigest()
+    monkeypatch.setattr(extras, "has_pip", lambda: False)
+    monkeypatch.setattr(extras, "bundled_pip_wheel", lambda: None)
+    monkeypatch.setattr(tools, "_opener", lambda *a, **k: _FakePyPI(sha))
+    monkeypatch.setattr(tools, "download", _fake_download(source))
+    runner = extras.pip_runner(lambda m: None)
+    kept = extras.pip_wheel_dir() / source.name
+    assert runner == [str(kept / "pip")]
+    assert sorted(p.name for p in extras.pip_wheel_dir().iterdir()) == [source.name]
+    # Already there and still matching: not downloaded again.
+    monkeypatch.setattr(tools, "download", lambda *a, **k: pytest.fail("downloaded again"))
+    assert extras.pip_runner(lambda m: None) == runner
+
+
+def test_a_pip_download_that_fails_its_checksum_is_thrown_away(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLIPCLAW_DATA_DIR", str(tmp_path / "data"))
+    for e in extras.EXTRAS:
+        _fake_lib(extras.lib_dir(), e.module, e.project, "1.0", "")
+    source = _fake_pip_wheel(tmp_path)
+    monkeypatch.setattr(extras, "latest_version", lambda project: "2.0")
+    monkeypatch.setattr(extras, "has_pip", lambda: False)
+    monkeypatch.setattr(extras, "bundled_pip_wheel", lambda: None)
+    monkeypatch.setattr(tools, "_opener", lambda *a, **k: _FakePyPI("f" * 64))
+    monkeypatch.setattr(tools, "download", _fake_download(source))
+    lines = []
+    result = extras.update(lines.append)
+    assert all(s.state == "error" and s.version == "1.0" for s in result.values())
+    assert any(extras.NO_PIP in line and "checksum" in line for line in lines)
+    assert list(extras.pip_wheel_dir().iterdir()) == []
+    assert set(extras.available()) == ALL
+
+
 def test_turned_off_they_are_left_alone(tmp_path, monkeypatch):
     monkeypatch.setenv("CLIPCLAW_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(extras, "latest_version", lambda project: pytest.fail("went online"))
