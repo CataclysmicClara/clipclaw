@@ -181,10 +181,16 @@ def test_tool_names_beside_the_links_move_nothing(window, scaling):
 
 
 @pytest.mark.parametrize("scaling", SCALINGS)
-def test_a_long_tool_message_wraps_instead_of_widening(window, scaling):
+@pytest.mark.parametrize("wider", (False, True))
+def test_a_long_tool_message_wraps_instead_of_widening(window, scaling, wider):
+    """wider: the window is wider than it asks to be, as when its minimum
+    size is more than its contents need (Windows CI at 1.333)."""
     from clipclaw import tools
 
     root, app = window(scaling)
+    if wider:
+        root.update()
+        root.minsize(root.winfo_reqwidth() + 200, 300)
     app._show_tools_box(True)
     root.update()
     width, xs, _ = _layout(root, app)

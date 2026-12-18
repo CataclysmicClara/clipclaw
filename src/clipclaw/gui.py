@@ -205,12 +205,12 @@ class App:
         self.tool_labels = {}
         for i, name in enumerate(tools_mod.SHOWN_TOOLS, 1):
             ttk.Label(tools_box, text=name, width=11).grid(row=i, column=0, sticky="w")
-            # Wraps to the width the box already has (see _wrap_tool_labels),
+            # Wraps to the width the window already has (see _wrap_tool_labels),
             # so a long error never widens the window.
             lbl = ttk.Label(tools_box, text="Checking...", foreground=GREY, wraplength=1)
             lbl.grid(row=i, column=1, sticky="w")
             self.tool_labels[name] = lbl
-        tools_box.bind("<Configure>", lambda e: self._wrap_tool_labels(), add="+")
+
         self.tools_box = tools_box
         self.main = main
         self.tools_shown = True
@@ -662,6 +662,7 @@ class App:
             width = max(width, 120)
             if _px(label.cget("wraplength")) != width:
                 label.configure(wraplength=width)
+        self._wrap_tool_labels()
 
     def _toggle_tools(self) -> None:
         self._show_tools_box(not self.tools_shown)
@@ -691,6 +692,7 @@ class App:
 
         def change() -> None:
             if show:
+                self._wrap_tool_labels()
                 self.tools_box.grid()
             else:
                 self.tools_box.grid_remove()
@@ -944,13 +946,19 @@ class App:
         self.route_text.yview_moveto(self.url_text.yview()[0])
 
     def _wrap_tool_labels(self) -> None:
-        """Wrap the tool versions and messages to the Tools box's width."""
-        box = self.tools_box
-        if not box.winfo_ismapped():
+        """Wrap the tool versions and messages to the width the boxes
+        below already ask for. Worked out from those boxes alone, never
+        from the Tools box or the window, which can be wider than they
+        ask to be (the window's minimum size), so the list can only ever
+        make the window taller."""
+        if not hasattr(self, "opt_box"):
             return
-        first = next(iter(self.tool_labels.values()))
-        width = box.winfo_width() - (first.winfo_x() if first.winfo_x() > 0 else 0) - 20
-        width = max(width, 120)
+        self.root.update_idletasks()
+        names = max(w.winfo_reqwidth() for w in self.tools_box.grid_slaves(column=0))
+        room = max(self.opt_box.winfo_reqwidth(), self.url_text.master.winfo_reqwidth())
+        # The Tools box's padding and frame, and a few pixels spare: a
+        # label can be a little wider than its wraplength.
+        width = max(room - names - 2 * 8 - 16, 120)
         for lbl in [self.app_label, *self.tool_labels.values()]:
             if _px(lbl.cget("wraplength")) != width:
                 lbl.configure(wraplength=width)

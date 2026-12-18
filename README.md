@@ -386,7 +386,7 @@ How the Options box keeps to that, in `App._fit_options` in `gui.py`:
 Two more things keep the window from widening:
 
 - The tool names beside the links (`route_text`) sit in a read-only Text box of `ROUTE_CHARS` (18) characters, enough for "Instaloader/yt-dlp". The links box is 80 minus 19 characters wide, so together they take no more than the 80 characters the links box used to have. `_show_routes` refreshes it whenever the links, Live stream or the tick box change, and it scrolls with the links box.
-- The version and message of each tool in the Tools box wrap to the box's width (`_wrap_tool_labels`), so a long error from pip makes the box taller, never wider.
+- The version and message of each tool in the Tools box wrap to the width the links and Options boxes ask for (`_wrap_tool_labels`), so a long error from pip makes the box taller, never wider. It goes by what those boxes ask for rather than the window's actual width, since the window can be wider than it asks to be (its minimum size) and wrapping to that would make it ask for more.
 
 `tests/test_layout.py` checks both: pasting links of every kind moves nothing, and a long message for every tool leaves the width alone.
 
