@@ -24,7 +24,8 @@ ALL = set(extras.EXTRA_TOOLS)
 @pytest.mark.parametrize("url,expected", [
     ("https://www.youtube.com/watch?v=abc", "yt-dlp"),
     ("https://vimeo.com/123", "yt-dlp"),
-    ("https://www.pixiv.net/en/artworks/112233445", "gallery-dl/yt-dlp"),
+    ("https://www.pixiv.net/en/artworks/112233445", "gallery-dl"),
+    ("https://www.pixiv.net/en/users/17089516/illustrations", "gallery-dl"),
     ("https://www.deviantart.com/someone/art/thing-123", "gallery-dl/yt-dlp"),
     ("https://imgur.com/a/AbCdE", "gallery-dl/yt-dlp"),
     ("https://imgur.com/gallery/AbCdE", "gallery-dl/yt-dlp"),

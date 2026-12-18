@@ -219,7 +219,8 @@ The grey name beside each link in the Video links box is the tool that will down
 
 | Link | Beside it | Why |
 |---|---|---|
-| Pixiv, DeviantArt, ArtStation, Danbooru, Gelbooru, Safebooru, e621, Wallhaven, Behance, imgbox | gallery-dl/yt-dlp | These are picture sites. yt-dlp has no way to save the pictures. |
+| Pixiv | gallery-dl | yt-dlp can't read Pixiv at all, so no other tool takes over. Sign in to Pixiv once first (see [Sign in to Pixiv](#sign-in-to-pixiv)). |
+| DeviantArt, ArtStation, Danbooru, Gelbooru, Safebooru, e621, Wallhaven, Behance, imgbox | gallery-dl/yt-dlp | These are picture sites. yt-dlp has no way to save the pictures. |
 | Imgur albums (`imgur.com/a/...`, `imgur.com/gallery/...`), Reddit galleries (`reddit.com/gallery/...`), and direct links to a picture on `i.imgur.com` or `i.redd.it` | gallery-dl/yt-dlp | The same: they're pictures. |
 | X (Twitter), Reddit posts, Tumblr, Flickr, single Imgur posts, Pinterest, Bluesky | yt-dlp/gallery-dl | yt-dlp saves the video when there is one. gallery-dl takes over for posts with only pictures. |
 | Instagram profiles (`instagram.com/name/`), posts (`instagram.com/p/...`) and stories | Instaloader/yt-dlp | Instaloader saves every picture and video of a post or profile. yt-dlp only saves videos, and its profile support is broken. |
@@ -254,6 +255,34 @@ The list has Firefox, Chrome, Edge, Brave, Opera, Vivaldi and Chromium, plus Saf
 The cookies stay on your computer and only go to the video site. ClipClaw never stores or sends them anywhere else. The box is unticked every time you open the app.
 
 ![Use cookies from ticked with the browser list open](screenshots/cookies-list.png)
+
+### Sign in to Pixiv
+
+gallery-dl only reads Pixiv with a sign-in from Pixiv's phone app, so Pixiv links fail until you've done this once. Without it the log says "Pixiv needs you to sign in once before ClipClaw can download from it." The note beside the button says whether you're signed in, for example "Signed in as someone."
+
+1. Open the advanced options and press **Sign in to Pixiv**. A small window opens with the steps.
+2. Press **Open Pixiv sign-in**. Your browser opens Pixiv's sign-in page.
+3. Sign in with your Pixiv account, the same way you would on Pixiv's website.
+4. On Windows, your browser then asks whether to open a program for the pixiv link. It may call it Python or pythonw. Allow it. ClipClaw finishes by itself and the window says "Signed in as" and your Pixiv name.
+5. Press **Close**, then press **Retry failed** or download your Pixiv links again.
+
+![The Sign in to Pixiv window](screenshots/pixiv-sign-in.png)
+
+If nothing happens after you sign in and the page stays blank, or you're on a Mac or Linux, copy the sign-in code by hand. You have about 30 seconds once you've signed in, so read these steps first:
+
+1. Press **Open Pixiv sign-in** again. A code only works with the newest page ClipClaw opened.
+2. Before you sign in, press F12 to open the browser's developer tools, and pick the **Network** tab.
+3. Sign in. The page goes blank.
+4. In the Network list, find the last line that starts with `callback?state=`. Right-click it and pick **Copy**, then **Copy URL** in Chrome or Edge, or **Copy Value**, then **Copy URL** in Firefox.
+5. ClipClaw spots the copied address on the clipboard and signs in by itself. You can also paste it into **Or paste it here** and press **Finish**.
+
+If the window says "Pixiv didn't accept the code", it took more than 30 seconds. Start again from step 1.
+
+You only sign in once. ClipClaw keeps the sign-in in `pixiv-login.json` in its settings folder and gives it to gallery-dl for Pixiv links only. It never sees your password: you type that into Pixiv's own page. To remove it, press **Sign in to Pixiv** and then **Sign out**.
+
+On Windows, ClipClaw is the program for pixiv links only while the sign-in window is open. It removes that setting again when you close the window, and it leaves the setting alone if another program, such as a Pixiv app, already has it.
+
+Some Pixiv works marked R-18 only show up for a signed-in browser. To get those too, sign in to Pixiv in your browser and tick **Use cookies from**. Without it, the log says "Pixiv: to get works marked R-18 as well, sign in to Pixiv in your browser and tick Use cookies from."
 
 ### Only part of the video
 
@@ -489,7 +518,11 @@ gallery-dl, you-get and Instaloader are Python programs that are only published 
 
 **Instagram says I need to log in, or Instaloader fails with "Login required".** Instagram shows very little to visitors who aren't signed in. Sign in to Instagram in Firefox, then tick **Use cookies from** and choose Firefox.
 
-**Pixiv or another site only gave me a few pictures, or none.** Some sites only show everything to signed-in visitors. Sign in in your browser and tick **Use cookies from**. Pixiv is the exception: gallery-dl needs a Pixiv token for it, which you set up once by running `gallery-dl oauth:pixiv` in a terminal. ClipClaw doesn't do that step for you.
+**Pixiv fails with "'refresh-token' required" or "Pixiv needs you to sign in once".** Press **Sign in to Pixiv** in the advanced options and follow the steps in [Sign in to Pixiv](#sign-in-to-pixiv). If it says "Pixiv didn't accept the saved sign-in", check that other sites download. If they do, the sign-in has ended, so sign in again.
+
+**Pixiv says "Pixiv links need gallery-dl".** Tick **Use gallery-dl, you-get and Instaloader when they suit a link better** in the advanced options. yt-dlp can't read Pixiv.
+
+**Pixiv or another site only gave me a few pictures, or none.** Some sites only show everything to signed-in visitors. Sign in in your browser and tick **Use cookies from**. For Pixiv, also sign in with **Sign in to Pixiv**.
 
 **The log says "self-signed certificate in certificate chain" or "CERTIFICATE_VERIFY_FAILED".** Something on your computer or network is checking your secure connections and putting its own certificate in front of the site's. Antivirus with web or HTTPS scanning does this (Avast, AVG, Kaspersky, ESET and Bitdefender all can), and so do many work and school networks. yt-dlp carries its own list of trusted certificates, and that list doesn't include the scanner's. ClipClaw spots the error, says "Trying again with the certificates your computer trusts", and tries once more with your computer's own list, which does include it. It keeps using that list until you close ClipClaw. If the second try fails too, the log explains what's in the way: switch off the antivirus's HTTPS or web scanning for a minute, or try another network.
 

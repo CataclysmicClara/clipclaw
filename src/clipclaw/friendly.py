@@ -154,6 +154,12 @@ _RULES: List[Rule] = [(re.compile(p), f) for p, f in [
      lambda m: "Fixing up the file so players read it correctly."),
     (r"Deleting original file (?P<p>.+?) \(pass -k to keep\)$",
      lambda m: f"Removing the temporary file {_name(m['p'])}"),
+    # gallery-dl. Pixiv's app sign-in hides some works; gallery-dl finds
+    # them through the website, which only shows the R-18 ones to a
+    # signed-in browser.
+    (r"\[pixiv\]\[warning\] No 'PHPSESSID' cookie set",
+     lambda m: "Pixiv: to get works marked R-18 as well, sign in to Pixiv in your browser and tick "
+               "Use cookies from. Without that, gallery-dl may skip some of them."),
     (r"(?:\[cookies\] )?Extracting cookies from (?P<b>\w+)",
      lambda m: f"Reading your {BROWSERS.get(m['b'].lower(), m['b'])} cookies."),
     (r"(?:\[cookies\] )?Extracted (?P<n>\d+) cookies from (?P<b>\w+)",
