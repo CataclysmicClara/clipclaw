@@ -67,6 +67,32 @@ FORMAT_TAG_RE = re.compile(r"(?<=\])\.f[\w-]+$")
 
 PLUGIN_DIR = Path(__file__).with_name("ytdlp_plugins")
 
+# yt-dlp checks a site's security certificate against its own copy of the
+# trusted list (certifi), not the one Windows keeps. Antivirus that scans
+# HTTPS (Avast, AVG, Kaspersky, ESET, Bitdefender and others) and many work
+# or school networks re-sign every site with a certificate of their own,
+# which they add to the Windows list only. yt-dlp then stops with
+# "self-signed certificate in certificate chain". After the first such
+# error ClipClaw tries again with "--compat-options no-certifi", which
+# makes yt-dlp use the Windows list, and keeps doing so until it closes.
+CERT_ERROR = "CERTIFICATE_VERIFY_FAILED"
+_system_certs = threading.Event()
+CERT_RETRY = (
+    "The site's security certificate didn't match yt-dlp's own list of trusted certificates. "
+    "This usually means antivirus HTTPS scanning or a work or school network is checking your "
+    "connection. Trying again with the certificates your computer trusts."
+)
+CERT_HELP = (
+    "Your computer doesn't trust this site's security certificate either. Something between you "
+    "and the site is swapping it for its own: usually antivirus web or HTTPS scanning, a work or "
+    "school network filter, or a VPN. Turn that scanning off for a minute, or try another network."
+)
+
+
+def using_system_certs() -> bool:
+    """True once yt-dlp runs with the certificates the computer trusts."""
+    return _system_certs.is_set()
+
 Log = Callable[[str], None]
 Progress = Callable[[str, Optional[float]], None]  # (stage label, percent 0-100 or None if unknown)
 
@@ -197,6 +223,8 @@ def _common_ytdlp_args(tools: Tools, settings: Settings) -> List[str]:
         cmd += ["--plugin-dirs", str(PLUGIN_DIR)]
     if settings.cookies_browser:
         cmd += ["--cookies-from-browser", settings.cookies_browser]
+    if _system_certs.is_set():
+        cmd += ["--compat-options", "no-certifi"]
     return cmd
 
 
@@ -295,7 +323,11 @@ def find_languages(tools: Tools, url: str, settings: Settings, timeout: float = 
         raise RuntimeError(f"couldn't start yt-dlp: {exc}") from None
     if result.returncode != 0:
         errors = [line for line in result.stderr.splitlines() if line.startswith("ERROR:")]
-        raise RuntimeError(errors[-1] if errors else f"yt-dlp exited with code {result.returncode}")
+        error = errors[-1] if errors else f"yt-dlp exited with code {result.returncode}"
+        if CERT_ERROR in error and not _system_certs.is_set():
+            _system_certs.set()  # see CERT_ERROR
+            return find_languages(tools, url, settings, timeout)
+        raise RuntimeError(error)
     try:
         return parse_languages(json.loads(result.stdout))
     except ValueError as exc:
@@ -1636,6 +1668,7 @@ class Job:
         video, the playlist comes back as one item that yt-dlp downloads
         in one go.
         """
+        url = self._tidy(url)
         steps = self.chain(url)
         if steps[0].tool != router.YTDLP:
             return [(url, False)]  # the other tool reads it as a whole
@@ -1668,6 +1701,8 @@ class Job:
         if self._cancel.is_set():
             raise Cancelled()
         if not entries:
+            if self._system_certs_retry(last_error):
+                return self._expand(url)
             raise RuntimeError(last_error or f"yt-dlp exited with code {proc.returncode}")
         if len(entries) == 1:
             return [(url, False)]
@@ -1677,6 +1712,27 @@ class Job:
         self.log(f"Found {len(entries)} videos.")
         return [(e, False) for e in entries]
 
+    def _tidy(self, url: str) -> str:
+        """url without what stops the downloaders reading it (see
+        router.tidy_url). Says so in the log when that changes it."""
+        tidy = router.tidy_url(url)
+        if tidy != url.strip():
+            self.log(f"Tidied the link to {tidy}")
+        return tidy
+
+    def _system_certs_retry(self, error: str) -> bool:
+        """Whether to run yt-dlp again after error, because it was a
+        certificate check that the computer's own list may pass (see
+        CERT_ERROR). Only once: after that it explains what's in the way."""
+        if CERT_ERROR not in error or self._cancel.is_set():
+            return False
+        if _system_certs.is_set():
+            self.log(CERT_HELP)
+            return False
+        _system_certs.set()
+        self.log(CERT_RETRY)
+        return True
+
     def chain(self, url: str) -> List[router.Step]:
         """The tools to try for url, in order (see router.py)."""
         return router.chain(url, self.settings.other_downloaders, self.tools.extras, self.live)
@@ -1684,6 +1740,7 @@ class Job:
     def run(self, url: str, whole_playlist: bool = False) -> List[Path]:
         if self._cancel.is_set() or self._stop.is_set():
             raise Cancelled()
+        url = self._tidy(url)
         out_dir = Path(self.settings.output_dir).expanduser()
         out_dir.mkdir(parents=True, exist_ok=True)
         if self.live:
@@ -1820,8 +1877,6 @@ class Job:
             if not line:
                 continue
             if tool == router.YOU_GET:
-                if "dukpy" in line:
-                    continue  # it needs dukpy for YouTube only, which never goes to you-get
                 m = YOU_GET_PROGRESS_RE.match(line)
                 if m:
                     self.progress("Downloading", min(float(m["pct"]), 100.0))
@@ -2392,6 +2447,8 @@ class Job:
         if stopped:
             self.log("Stopped recording." if files else "Stopped before anything was recorded.")
         elif not files:
+            if self._system_certs_retry(last_error):
+                return self._record(url, out_dir, paths_file)
             raise RuntimeError(last_error or f"yt-dlp exited with code {proc.returncode}")
         elif not finished:
             self.log(f"The recording ended early ({last_error or f'code {proc.returncode}'}). Kept what was recorded.")
@@ -2647,6 +2704,8 @@ class Job:
             # With a hardware encoder that's worth one more try on the CPU.
             if encoder and "ffmpeg exited" in message:
                 raise CutFailed(message)
+            if self._system_certs_retry(message):
+                return self._download_once(url, dest, paths_file, whole_playlist, encoder, subs_dir)
             raise RuntimeError(message)
         try:
             lines = paths_file.read_text(encoding="utf-8").splitlines()

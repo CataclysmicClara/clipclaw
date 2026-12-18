@@ -114,6 +114,45 @@ def instagram_target(url: str) -> Optional[InstagramTarget]:
     return None
 
 
+# Bilibili's English pages put /en/ in front of the usual path
+# (bilibili.com/en/video/BV...). yt-dlp and you-get only know the path
+# without it, so such a link falls through to yt-dlp's generic extractor,
+# which saves the web page instead of the video.
+BILIBILI_LANG = re.compile(
+    r"^/(?:en|[a-z]{2}-[a-z]{2,4})(?=/(?:video|bangumi|festival|list|medialist|audio|cheese)/)", re.I
+)
+# Query keys that only track where a click came from. Dropping them keeps
+# the link short in the log and in file names, and never changes the video.
+TRACKING_KEYS = {
+    "trackid", "spm_id_from", "from_spm_id", "from_spmid", "vd_source", "share_source", "share_medium",
+    "share_plat", "share_session_id", "share_tag", "share_from", "unique_k", "bbid", "buvid",
+    "is_story_h5", "plat_id", "timestamp", "up_id", "seid",
+}
+
+
+def tidy_url(url: str) -> str:
+    """The link with anything that stops the downloaders from reading it
+    taken out. Only Bilibili links change for now: /en/ comes out of the
+    path, and so do the tracking keys in the query. The video number, the
+    part (?p=) and the start time (?t=) stay."""
+    url = url.strip()
+    host = _host(url)
+    if not _on(host, ("bilibili.com",)):
+        return url
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return url
+    path = BILIBILI_LANG.sub("", parts.path)
+    query = [
+        (k, v) for k, v in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+        if k.lower() not in TRACKING_KEYS and not k.lower().startswith("utm_")
+    ]
+    return urllib.parse.urlunsplit(
+        (parts.scheme, parts.netloc, path, urllib.parse.urlencode(query), parts.fragment)
+    )
+
+
 def chain(url: str, enabled: bool = True, installed: Iterable[str] = (), live: bool = False) -> List[Step]:
     """The tools to try for url, in order. enabled is the "Use gallery-dl,
     you-get and Instaloader" tick box, and installed names the ones that

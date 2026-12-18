@@ -222,6 +222,8 @@ On Twitch, paste the channel link. When the channel is offline, yt-dlp reports "
 | Bilibili, AcFun, Douyin, Ixigua, Weibo, Kuaishou | yt-dlp, you-get | any failure |
 | Anything else | yt-dlp, gallery-dl | only yt-dlp's "Unsupported URL" |
 
+Before the chain runs, `Job.run` and `Job.expand` pass the link through `router.tidy_url`, and the log shows the result when it changes (`Tidied the link to ...`). **Find this video's languages** does the same. For Bilibili links it removes a language segment in front of the path (`/en/video/...` becomes `/video/...`; also `/xx-yy/`, before `video`, `bangumi`, `festival`, `list`, `medialist`, `audio` and `cheese`) and the tracking keys in `router.TRACKING_KEYS` (`trackid`, `spm_id_from`, `vd_source`, `share_*` and others) plus any `utm_*`. `p`, `t`, `bvid`, `fid` and other keys stay. yt-dlp's `BiliBiliIE` doesn't match the `/en/` form, so without this the link fell through to the generic extractor, which picked the web page itself as "format 0" and stopped at "The extracted extension ('html') is unusual". Every other site's links pass through unchanged apart from surrounding spaces.
+
 A tool that isn't installed is left out of the chain, and Live stream always uses yt-dlp alone. When every tool fails, the error names each one. With **Download whole playlists and channels**, a link whose chain starts with another tool isn't split by yt-dlp first, and one that yt-dlp can't list goes to the next tool whole.
 
 How each one runs (`build_other_args`):
@@ -234,9 +236,17 @@ How each one runs (`build_other_args`):
 
 Without conversion or Audio only, `<folder>` is the Save to folder itself, so each tool skips the files it already saved there. Otherwise it's the temp folder: every video is converted (`Job._convert`) or has its sound saved (`build_audio_command`) into the same folders inside Save to, and pictures are moved there as they are, or left out with Audio only. If the tool fails partway, the files it finished are still converted and moved. Audio language, Burn in subtitles and Only part of the video don't apply, and the log says so.
 
-They run with the Python ClipClaw runs on (`python.exe` rather than `pythonw.exe` on Windows), from their own folder, through `extras.LAUNCHER`: `python -s -W ignore::RuntimeWarning:runpy -c <launcher> <pylib> <module> <args>`. The launcher adds `pylib` with `site.addsitedir`, so `.pth` files there work, and runs the module with `runpy`. you-get's warnings about dukpy (which it needs for YouTube only) and its colour codes are left out of the log.
+They run with the Python ClipClaw runs on (`python.exe` rather than `pythonw.exe` on Windows), from their own folder, through `extras.LAUNCHER`: `python -s -W ignore::RuntimeWarning:runpy -c <launcher> <pylib> <module> <args>`. The launcher adds `pylib` with `site.addsitedir`, so `.pth` files there work, and runs the module with `runpy`. For you-get it also puts an empty module in `sys.modules["dukpy"]` first. you-get imports all of its site modules on start, and its YouTube module calls `exit(0)` when dukpy is missing. ClipClaw installs you-get with `--no-deps` (dukpy is a compiled JavaScript engine for YouTube alone, and YouTube never goes to you-get), so without the stand-in you-get quit silently with exit code 0 on every link, and ClipClaw reported "you-get finished but saved nothing". you-get's colour codes are left out of the log.
+
+`tests/test_bilibili.py` checks `tidy_url`, that yt-dlp's Bilibili extractor takes the tidied link, the certificate retry below, and that the launcher gets you-get past the missing dukpy.
 
 `tests/test_other_downloaders.py` checks the chains, the arguments, the install and update steps, and runs stand-in tools to check the hand-over between tools, the files that are found, the folders they end up in and Audio only.
+
+### Certificate errors
+
+yt-dlp checks HTTPS certificates against its bundled `certifi` list, not the system's. Antivirus HTTPS scanning (Avast, AVG, Kaspersky, ESET, Bitdefender) and many company or school proxies re-sign every site with a root certificate they add to the Windows store only, so yt-dlp fails with `[SSL: CERTIFICATE_VERIFY_FAILED] ... self-signed certificate in certificate chain`. ClipClaw's own update checks and the Python tools (you-get and the rest) use Python's default context, which reads the Windows store, so they aren't affected.
+
+When a yt-dlp run fails with `CERTIFICATE_VERIFY_FAILED` (`downloader.CERT_ERROR`), `Job._system_certs_retry` sets a process-wide flag, logs `CERT_RETRY` and runs the same step again. With the flag set, `_common_ytdlp_args` adds `--compat-options no-certifi`, which makes yt-dlp load the system store instead (see "Differences in default behavior" in yt-dlp's README). The flag stays on until ClipClaw closes, so later links skip the failed first try. A second certificate error logs `CERT_HELP`, which names the usual causes, and the link fails as usual. The retry covers downloads (`_download_once`), live recordings (`_record`), playlist reading (`_expand`) and `find_languages`. ClipClaw never turns certificate checks off (`--no-check-certificates`).
 
 ### Playlists and channels
 

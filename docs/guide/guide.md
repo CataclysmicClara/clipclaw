@@ -230,6 +230,8 @@ The grey name beside each link in the Video links box is the tool that will down
 
 With **Live stream** ticked, every link goes to yt-dlp. The log says when one tool hands a link to the next, for example "yt-dlp couldn't download this link, so trying gallery-dl."
 
+Bilibili links copied from its English site have `/en/` in them, like `bilibili.com/en/video/BV12GCjznEoG/`, and usually a long tail of tracking codes such as `?trackid=...&spm_id_from=...`. Neither tool reads that form. ClipClaw takes the `/en/` and the tracking codes out before it starts, and the log shows the link it used, for example "Tidied the link to https://www.bilibili.com/video/BV12GCjznEoG/". The part number (`?p=2`) and start time (`?t=21`) stay.
+
 ### What the other options do with them
 
 - **Convert to 1080p50** and **Audio only** work as usual on every video the other tools save. With **Audio only**, pictures are left out and the log says how many.
@@ -488,6 +490,10 @@ gallery-dl, you-get and Instaloader are Python programs that are only published 
 **Instagram says I need to log in, or Instaloader fails with "Login required".** Instagram shows very little to visitors who aren't signed in. Sign in to Instagram in Firefox, then tick **Use cookies from** and choose Firefox.
 
 **Pixiv or another site only gave me a few pictures, or none.** Some sites only show everything to signed-in visitors. Sign in in your browser and tick **Use cookies from**. Pixiv is the exception: gallery-dl needs a Pixiv token for it, which you set up once by running `gallery-dl oauth:pixiv` in a terminal. ClipClaw doesn't do that step for you.
+
+**The log says "self-signed certificate in certificate chain" or "CERTIFICATE_VERIFY_FAILED".** Something on your computer or network is checking your secure connections and putting its own certificate in front of the site's. Antivirus with web or HTTPS scanning does this (Avast, AVG, Kaspersky, ESET and Bitdefender all can), and so do many work and school networks. yt-dlp carries its own list of trusted certificates, and that list doesn't include the scanner's. ClipClaw spots the error, says "Trying again with the certificates your computer trusts", and tries once more with your computer's own list, which does include it. It keeps using that list until you close ClipClaw. If the second try fails too, the log explains what's in the way: switch off the antivirus's HTTPS or web scanning for a minute, or try another network.
+
+**you-get "finished but saved nothing".** ClipClaw 0.1.13 and earlier had this on every link sent to you-get: you-get quit before it started, because a part it only needs for YouTube was missing. Update ClipClaw. If it still happens, the lines above it in the log are you-get's own explanation.
 
 **A link went to the wrong tool.** Untick **Use gallery-dl, you-get and Instaloader when they suit a link better** in the advanced options, and every link goes to yt-dlp.
 
