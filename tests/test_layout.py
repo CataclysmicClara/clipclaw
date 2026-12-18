@@ -147,9 +147,15 @@ def test_every_live_stream_row_fits_the_width_already_there(window, scaling):
 
 
 @pytest.mark.parametrize("scaling", SCALINGS)
-def test_tool_names_beside_the_links_move_nothing(window, scaling):
+def test_tool_names_beside_the_links_move_nothing(window, scaling, monkeypatch):
     """The tool each link goes to shows beside it, in room the links box
     gave up, so pasting links never widens the window or moves anything."""
+    from clipclaw import extras, gui
+
+    # The start-up tool check can finish during root.update() below and
+    # read the installed tools again, so make that read agree.
+    monkeypatch.setattr(extras, "available", lambda: dict.fromkeys(("gallery-dl", "you-get", "Instaloader")))
+    monkeypatch.setattr(gui, "find_tools", lambda: None)
     root, app = window(scaling)
     app.extras_installed = {"gallery-dl", "you-get", "Instaloader"}
     width, xs, ys = _layout(root, app)
