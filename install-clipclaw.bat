@@ -14,10 +14,16 @@ rem  No admin rights needed. Safe to run again to update ClipClaw.
 rem  ClipClaw sets CLIPCLAW_UPDATE=1 when it runs this file to update itself,
 rem  and CLIPCLAW_PY to the Python its pipx copy was built with. That run
 rem  does step 3 only, because everything else is already set up.
+rem  It also sets CLIPCLAW_OFFERED_VERSION and CLIPCLAW_OFFERED_WHEEL to the
+rem  release its update window showed, and step 3 installs that file.
 rem  Set CLIPCLAW_NONINTERACTIVE=1 to skip the prompts (used by CI), and
 rem  CLIPCLAW_DESKTOP_SHORTCUT=1 with it to still get a desktop shortcut.
 rem ============================================================
-setlocal EnableExtensions EnableDelayedExpansion
+rem Note this file's own path before delayed expansion is on, so a ! in
+rem the path survives. Step 3 runs the Python at the end of this file.
+setlocal EnableExtensions DisableDelayedExpansion
+set "CC_SELF=%~f0"
+setlocal EnableDelayedExpansion
 title ClipClaw installer
 set "PY="
 set "CC_QUICK="
@@ -107,16 +113,48 @@ if errorlevel 1 (
 echo.
 echo === Step 3 of 6: ClipClaw ===
 :install_clipclaw
-rem PyPI's package index can lag a few minutes behind a new release, so
-rem ask PyPI's JSON API for the newest wheel and install that file
-rem directly. If that lookup fails, fall back to the plain package name.
-if not defined CLIPCLAW_PACKAGE (
-    for /f "delims=" %%u in ('call "!PY!" -c "import json,urllib.request as u; d=json.load(u.urlopen('https://pypi.org/pypi/clipclaw/json', timeout=30)); print([f['url'] for f in d['urls'] if f['packagetype']=='bdist_wheel'][0])" 2^>nul') do set "CLIPCLAW_PACKAGE=clipclaw @ %%u"
+rem CLIPCLAW_PACKAGE (set by CI or by hand) installs exactly that.
+if defined CLIPCLAW_PACKAGE (
+    "!PY!" -m pipx install --force "!CLIPCLAW_PACKAGE!" --pip-args=--no-cache-dir
+    if errorlevel 1 goto fail
+    goto clipclaw_installed
 )
-if not defined CLIPCLAW_PACKAGE set "CLIPCLAW_PACKAGE=clipclaw"
-"!PY!" -m pipx install --force "!CLIPCLAW_PACKAGE!" --pip-args=--no-cache-dir
+rem pip's package index can lag several minutes behind a new release, but
+rem PyPI's JSON release list doesn't. The Python at the end of this file
+rem reads that list (or takes the release the Update button offered) and
+rem prints the version and its wheel's URL. Installing that file directly
+rem skips the index. Its messages go to the window, not into CC_VER.
+set "CC_VER="
+set "CC_WHEEL="
+for /f "tokens=1,2" %%a in ('call "!PY!" -c "import sys;exec(open(sys.argv[1],encoding='utf-8',errors='replace').read().rpartition('\nrem CC_LOOKUP_PY\n')[2])" "!CC_SELF!"') do (
+    set "CC_VER=%%a"
+    set "CC_WHEEL=%%b"
+)
+if not defined CC_WHEEL goto install_from_index
+echo Installing ClipClaw !CC_VER! from PyPI...
+"!PY!" -m pipx install --force "clipclaw @ !CC_WHEEL!" --pip-args=--no-cache-dir
+if not errorlevel 1 goto clipclaw_installed
+echo The download didn't work. Trying again in 10 seconds...
+timeout /t 10 /nobreak >nul
+"!PY!" -m pipx install --force "clipclaw @ !CC_WHEEL!" --pip-args=--no-cache-dir
+if not errorlevel 1 goto clipclaw_installed
+echo That didn't work either. Trying pip's package index instead.
+
+:install_from_index
+if not defined CC_VER echo Couldn't read PyPI's release list, so installing from pip's package index.
+"!PY!" -m pipx install --force clipclaw --pip-args=--no-cache-dir
 if errorlevel 1 goto fail
-for /f "delims=" %%v in ('call "!PY!" -m pipx runpip clipclaw show clipclaw ^| findstr /b "Version:"') do echo ClipClaw %%v
+
+:clipclaw_installed
+set "CC_GOT="
+for /f "tokens=2" %%v in ('call "!PY!" -m pipx runpip clipclaw show clipclaw ^| findstr /b "Version:"') do set "CC_GOT=%%v"
+echo ClipClaw !CC_GOT! is installed.
+rem Only the index fallback can give an older version than PyPI listed.
+if defined CC_VER if not "!CC_GOT!"=="!CC_VER!" (
+    echo PyPI lists ClipClaw !CC_VER!, but pip's package index gave !CC_GOT!.
+    echo The index can be a few minutes behind a new release.
+    echo Run this installer again in 10 minutes to get !CC_VER!.
+)
 if defined CC_QUICK goto quick_finish
 
 echo.
@@ -322,3 +360,106 @@ exit /b 1
 echo.
 if not "%CLIPCLAW_NONINTERACTIVE%"=="1" pause
 exit /b 0
+
+rem ------------------------------------------------------------
+rem  Everything below the next line is Python, not batch. cmd never
+rem  gets here, because every path above ends with exit /b. Step 3 runs
+rem  it with Python to find the newest ClipClaw on PyPI.
+rem ------------------------------------------------------------
+rem CC_LOOKUP_PY
+# Prints "VERSION WHEEL_URL" on one line, or nothing if no release could
+# be found. Messages for the person watching go to stderr, which shows in
+# the installer window. tests/test_installer_lookup.py runs this code.
+import json
+import os
+import re
+import sys
+import time
+import urllib.request
+
+PYPI_JSON = "https://pypi.org/pypi/clipclaw/json"
+WHEEL_HOST = "https://files.pythonhosted.org/"
+TRIES = 3
+WAIT = 5
+
+
+def say(message):
+    print(message, file=sys.stderr)
+
+
+def version_key(version):
+    """(0, 2, 11) for "0.2.11". Pre-releases and odd strings give None."""
+    if not re.fullmatch(r"\d+(\.\d+)*", version or ""):
+        return None
+    return tuple(int(p) for p in version.split("."))
+
+
+def wheel_url(files):
+    for f in files or []:
+        url = f.get("url") or ""
+        if f.get("packagetype") == "bdist_wheel" and not f.get("yanked") and url.startswith(WHEEL_HOST):
+            return url
+    return ""
+
+
+def pick_latest(data):
+    """Newest final release with a wheel that isn't yanked, as
+    (version, url). Same rules as pick_latest in clipclaw/selfupdate.py."""
+    best = None
+    for version, files in (data.get("releases") or {}).items():
+        key = version_key(version)
+        url = wheel_url(files)
+        if key and url and (best is None or key > best[0]):
+            best = (key, version, url)
+    if best:
+        return best[1], best[2]
+    version = (data.get("info") or {}).get("version") or ""
+    url = wheel_url(data.get("urls"))
+    if version_key(version) and url:
+        return version, url
+    return None
+
+
+def offered():
+    """The release ClipClaw's Update button offered, if it passed a sane one."""
+    version = os.environ.get("CLIPCLAW_OFFERED_VERSION", "").strip()
+    url = os.environ.get("CLIPCLAW_OFFERED_WHEEL", "").strip()
+    name = url.rsplit("/", 1)[-1]
+    if version_key(version) and url.startswith(WHEEL_HOST) and name.startswith("clipclaw-" + version + "-") and name.endswith(".whl"):
+        return version, url
+    return None
+
+
+def fetch():
+    # Test hook: CI points this at an address that refuses connections.
+    url = os.environ.get("CLIPCLAW_TEST_PYPI_JSON") or PYPI_JSON
+    request = urllib.request.Request(url, headers={"User-Agent": "clipclaw-installer"})
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.load(response)
+
+
+def lookup():
+    found = offered()
+    if found:
+        say("Installing the version ClipClaw offered: " + found[0])
+        return found
+    for attempt in range(1, TRIES + 1):
+        try:
+            found = pick_latest(fetch())
+        except Exception as exc:
+            say("Couldn't read PyPI's release list (try %d of %d): %s" % (attempt, TRIES, exc))
+        else:
+            if found:
+                say("Newest ClipClaw on PyPI: " + found[0])
+                return found
+            say("PyPI's release list has no ClipClaw wheel to install.")
+            return None
+        if attempt < TRIES:
+            time.sleep(WAIT)
+    return None
+
+
+if __name__ == "__main__":
+    found = lookup()
+    if found:
+        print(found[0] + " " + found[1])

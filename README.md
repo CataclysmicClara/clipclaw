@@ -298,6 +298,17 @@ ClipClaw checks PyPI for a newer version of itself when it opens, and again when
 
 You can also update by hand. On Windows, run `install-clipclaw.bat` again. `pipx upgrade clipclaw` doesn't work for a copy the installer set up, because the installer pins the exact release file it downloaded. On macOS and Linux, if you installed with `pipx install clipclaw`, run `pipx upgrade clipclaw`.
 
+#### How the installer picks the version
+
+pip's simple index (`pypi.org/simple/clipclaw/`) is served through a CDN cache and can be several minutes behind a new release. PyPI's JSON API (`pypi.org/pypi/clipclaw/json`) is what the app's own update check reads. So step 3 of `install-clipclaw.bat` doesn't ask pip for "clipclaw". It runs the Python at the end of the batch file (after the line `rem CC_LOOKUP_PY`), which prints the newest version and its wheel's URL on files.pythonhosted.org, then installs that file with `pipx install --force "clipclaw @ <url>" --pip-args=--no-cache-dir`. pip only uses the index for ClipClaw's dependencies, and the cache is off so it can't reuse an older download.
+
+- **Which release.** The newest final release with a wheel that isn't yanked, read from `releases`. Pre-releases are skipped. If PyPI ever drops `releases` from the JSON, it uses `info.version` and `urls`. `pick_latest` in `selfupdate.py` follows the same rules, and `tests/test_installer_lookup.py` checks the two agree.
+- **The Update button.** The app passes the release its update window showed in `CLIPCLAW_OFFERED_VERSION` and `CLIPCLAW_OFFERED_WHEEL`, and the installer installs that without asking PyPI again. Two separate lookups a few seconds apart could otherwise land on CDN cache nodes with different answers. The installer only accepts a wheel on files.pythonhosted.org whose file name matches the version.
+- **PyPI's JSON can't be reached.** The lookup tries three times, 5 seconds apart, with a 20 second timeout each, then prints nothing. The installer falls back to `pipx install --force clipclaw --pip-args=--no-cache-dir`.
+- **The wheel download fails.** The installer waits 10 seconds and tries once more, then falls back to the plain install above.
+- **The fallback gave an older version.** After installing, the installer compares the installed version with the one PyPI listed. If they differ, it says the index is a few minutes behind and to run it again in 10 minutes.
+- **Overrides.** `CLIPCLAW_PACKAGE` skips the lookup and installs exactly what it names (CI uses the checkout). `CLIPCLAW_TEST_PYPI_JSON` points the lookup at another URL, and CI sets it to an address that refuses connections to test the fallback.
+
 ## Development
 
 ```
