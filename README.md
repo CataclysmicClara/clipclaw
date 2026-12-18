@@ -263,7 +263,7 @@ It uses the first one that works, for conversions and for cutting clips, and say
 
 ### Extra sites
 
-ClipClaw works with every site yt-dlp supports. It also bundles a yt-dlp plugin for News Corp Australia sites, such as NT News, news.com.au, the Herald Sun and The Daily Telegraph. Their video pages build the player with JavaScript, so yt-dlp can't find the video on its own. Paywalled videos still need a subscription.
+ClipClaw works with every site yt-dlp supports. It also bundles a yt-dlp plugin for News Corp Australia sites, such as NT News, news.com.au, the Herald Sun and The Daily Telegraph. Their video pages build the player with JavaScript, so yt-dlp can't find the video on its own. Paywalled videos still need a subscription. The user guide ends with a list of every site ClipClaw can download from, sorted by media type (see [The user guide](#the-user-guide)).
 
 A note on 50 fps: sources at 25 or 50 fps convert cleanly. A 30 or 60 fps source has frames duplicated or dropped to reach 50, which can look slightly uneven on smooth pans.
 
@@ -386,6 +386,16 @@ python scripts/screenshots.py
 ```
 
 The script fills the window with example data, so it doesn't go online. The **Screenshots** workflow runs it on every push to `main` that touches the app or the guide, and opens a pull request when the pictures change.
+
+The guide ends with **Sites ClipClaw can download from**, about 1,040 sites in 19 categories by media type (video sharing, TV, news, music, podcasts, pictures, comics and so on). Don't edit that section by hand. The sites and their categories live in [scripts/supported_sites.txt](scripts/supported_sites.txt), one site per line, and `scripts/supported_sites.py` writes the section from it:
+
+```
+python scripts/supported_sites.py           # rewrite the section in docs/guide/guide.md
+pip install yt-dlp
+python scripts/supported_sites.py --check   # yt-dlp extractors the list leaves out
+```
+
+`--check` prints every working yt-dlp extractor that no line names, so a new yt-dlp release shows what to add. It skips adult sites (any extractor whose tests carry `age_limit: 18`, plus the names in `SKIP`) because the guide leaves them out, and extractors yt-dlp marks as broken. gallery-dl and you-get sites are added by hand from [gallery-dl's list](https://github.com/mikf/gallery-dl/blob/master/docs/supportedsites.md) and the router: only the you-get sites that `router.py` sends to you-get belong in the list. After a refresh, set `LIST_DATE` and `VERSIONS` in the script to what you checked against. `tests/test_guide.py` fails if the guide's section doesn't match the file, if the section isn't the guide's last, or if a site is in two categories.
 
 ### Window layout
 

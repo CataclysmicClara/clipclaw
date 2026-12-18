@@ -21,4 +21,4 @@ def no_update_checks_online(monkeypatch):
     from clipclaw import __version__, selfupdate, tools
 
     monkeypatch.setattr(selfupdate, "fetch_latest", lambda: (__version__, ""))
-    monkeypatch.setattr(tools, "update_all", lambda log=print, progress=None: tools.UpdateResult())
+    monkeypatch.setattr(tools, "update_all", lambda log=print, progress=None, **kwargs: tools.UpdateResult())

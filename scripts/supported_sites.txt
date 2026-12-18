@@ -1,0 +1,1113 @@
+# The sites listed at the end of the user guide, by category.
+# python scripts/supported_sites.py turns this file into the guide's
+# "Sites ClipClaw can download from" section.
+#
+# "## Title" starts a category. "> text" is the paragraph under its
+# heading and "+> text" is a paragraph after its list. Every other line
+# is one site, as the guide shows it. After a "|" come the yt-dlp
+# extractor names that the site covers (IE_NAME up to the first colon,
+# in any case), so --check knows it's listed. Leave them out when the
+# site's own name already starts the extractor's name.
+
+## Video sharing and social media
+> Sites where people upload their own videos. For X, Reddit, Tumblr, Flickr, Imgur, Pinterest and Bluesky, gallery-dl saves the pictures when a post has no video. Instagram profiles, picture posts and stories go to Instaloader. Youku, iQiyi, Mango TV, Tencent Video, Sohu, LeTV, Bilibili, AcFun, Douyin, Ixigua, Weibo and Kuaishou can also use you-get.
+3Speak | threespeak
+56.com
+9GAG | 9gag
+AcFun
+Aitube (Kazakhstan) | aitubekzvideo
+Aparat
+Baidu Video | baiduvideo
+BanBye
+Banned.Video | bannedvideo
+Bilibili | bilibili,bilibili category extractor,biliintl
+BitChute
+Bluesky
+Boosty
+CDA (Poland) | cda
+Chilloutzone
+Coub
+CrowdBunker
+Dailymotion
+Douyin
+Dumpert
+Dzen | dzen.ru
+eBaum's World | ebaumsworld
+Facebook
+FC2 Video | fc2
+Freespeech.org
+Funker530
+FuyinTV | fuyintv
+Gab
+Gettr
+Glide
+GodResource | godresource
+Imgur
+Indavideo (Hungary) | indavideoembed
+Instagram
+Ixigua
+Kakao TV | kakao,daum.net
+Kenh14 (Vietnam) | kenh14video,kenh14playlist
+Ku6
+Kuaishou
+Likee
+LinkedIn
+Livestreamfails
+Mail.ru video | mailru
+Meipai
+Minds
+Mocha Video (Vietnam) | mochavideo
+Mojevideo (Slovakia) | mojevideo
+MySpace
+MyVideo (Georgia) | myvideoge
+MyVidster
+Naver TV | naver
+Newgrounds | newgrounds
+Niconico | niconico,nicovideo,niconicouser
+Nitter
+Odysee and LBRY | lbry
+OK.ru | odnoklassniki
+Parler
+Parti
+Patreon
+Pear Video | pearvideo
+PeerTube
+Pinterest
+Pr0gramm
+Reddit
+Rokfin
+Rumble
+Rutube
+Sapo Vídeos | sapo
+Shiey | shiey
+Sina Video | sina
+Skeb | skeb
+Snapchat Spotlight | snapchatspotlight
+Sohu video | sohuv
+StoryFire
+Stream.cz | streamcz
+Streamable
+Substack
+Telegram
+TikTok | tiktok,vm.tiktok
+Toutiao
+Truth Social | truth
+Tumblr
+Vbox7
+Videa (Hungary) | videa
+VidLii
+Vimeo
+VK
+Weibo
+WeVidi
+WorldStarHipHop
+Wykop
+X (Twitter) | twitter
+Xiaohongshu
+Xinpianchang
+Yandex Video | yandexvideo
+Yappy | yappyprofile
+YouTube | youtube,youtubelivestreamembed,youtubeytbe
+Zapiks
+Zhihu
+
+## Live streaming and gaming
+> Live streams, game clips and gaming sites. Tick **Live stream** to record a stream that's on now.
+17LIVE | 17live
+AliExpress Live | aliexpresslive
+Allstar | allstar
+Bigo Live | bigo
+Bilibili Live | bililive
+Caltrans traffic cameras | caltrans
+CHZZK | chzzk
+CozyTV
+DLive
+Douyu
+GameDev.tv | gamedevtvdashboard
+GameJolt
+GameSpot
+GameStar
+Giant Bomb | giantbomb
+Goodgame | goodgame
+Gronkh.tv | gronkh
+Holodex
+Huajiao
+Huya
+Hytale
+IGN | ign.com,ignarticle,ignvideo
+Ivideon
+Kick
+Kukulu Live | kukululive
+Loco
+Medal.tv | medaltv
+Mirrativ
+MixChannel | mixch
+Mixlr
+Nest cameras | nest,nestclip
+Nintendo
+OPENREC and mellow-fan | mellowfan
+PandaLive (Korea) | pandatv
+Picarto
+RoyaLive (Jordan) | royalive
+SHOWROOM | showroom
+SOOP (formerly AfreecaTV) | soop
+Stacommu | stacommulive,stacommuvod
+Steam | steam,steamcommunity
+TapTap
+TTingLive | ttinglive
+TwitCasting
+Twitch
+Ustream | ustream
+VK Play Live | vkplay
+Webcamera.pl | webcamerapl
+whowatch
+Xbox Clips | xboxclips
+YouNow
+
+## TV channels and broadcasters
+> Public and commercial TV channels, their catch-up services and their websites. Many only work from the channel's own country, and some need you to sign in.
+10 (Australia) | 10play
+1News (New Zealand) | 1news
+24 Kanal (Ukraine) | 24tv.ua
+2M (Morocco) | deuxm,deuxmnews
+3Cat (Catalonia) | ccma
+3sat
+5 TV (Russia) | fivetv
+7plus (Australia) | 7plus
+9Now and 9News (Australia) | 9now.com.au,9news
+A&E and Lifetime | aenetworks
+ABC (Australia) and ABC iview | abc.net.au
+ABC (US) | go
+ABC local stations (US) | abcotvs
+AbemaTV
+Adult Swim | adultswim
+Agalega (Galicia) | agalega
+Aloula (Saudi Arabia) | faulio
+Amadeus TV | amadeustv
+AMC Networks | amcnetworks
+America's Test Kitchen | americastestkitchen
+American Heroes Channel | amhistorychannel
+Animal Planet | animalplanet
+Antenna and ANT1 (Greece) | antenna,ant1newsgr
+ARD Mediathek | ardmediathek
+Arte | artetv
+Atresplayer (Spain) | atresplayer
+AZ Medien (Switzerland) | azmedien
+BBC iPlayer and BBC | bbc,bbc.co.uk
+BET | bet
+Bibel TV | bibeltv
+BioBioChile TV | biobiochiletv
+Biography | biography
+Bravo | bravotv
+bTV Plus (Bulgaria) | btvplus
+BX1 (Brussels) | telebruxelles
+Canal 1 (Colombia) | canal1
+Canal Alpha (Switzerland) | canalalpha
+Canal Sur Más (Spain) | canalsurmas
+Canal+ (France) | canalplus
+canalc2.tv
+Caracol TV Play (Colombia) | caracoltvplay
+CBC and CBC Gem | cbc.ca,gem.cbc.ca
+CCTV | cctv
+Channel One Russia | 1tv
+Cielo TV (Italy) | cielotv.it
+Comedy Central | comedycentral
+Cooking Channel | cookingchannel
+Corus (Global TV and HGTV Canada) | corus
+CRTVG (Galicia) | crtvg
+CTV and Bell Media | 9c9media
+Dagelijkse Kost | dagelijksekost
+Dangal Play (India) | dangalplay
+Daystar
+dctp.tv | dctptv
+Destination America | destinationamerica
+Discovery (Germany) | discoverynetworksde
+Discovery Life | discoverylife
+Disney | disney
+DR TV and DR Bonanza (Denmark) | drtv,drbonanza
+Duoplay (Estonia) | duoplay
+El Trece (Argentina) | eltrecetv
+ERR (Estonia) | errjupiter,errarhiiv
+ERT and ERTFLIX (Greece) | ertflix,ertwebtv
+Česká televize | ceskatelevize
+FilmOn | filmon
+Food Network | foodnetwork
+Fox | fox
+Fox 9 | fox9
+FPT Play (Vietnam) | fptplay
+France TV | francetv
+Funk | funk
+Gaia
+Globo | globo,globoarticle
+GMA Network | gmanetworkvideo
+Go Discovery | godiscovery
+GoPlay (Belgium) | play.tv
+HBO | hbo
+Helsinki Kanava and other Finnish local TV | icareus
+Het Klokhuis | hetklokhuis
+HGTV | hgtv.com,hgtvde,hgtvusa
+History | history
+hr-fernsehen | hrfernsehen
+HRTi (Croatia) | hrti
+ICI Tou.tv | tou.tv
+Investigation Discovery | investigationdiscovery
+iQiyi | iqiyi,iq.com
+Islam Channel | islamchannel
+ITV | itv,itvbtcc
+JOJ (Slovakia) | joj
+JTBC (Korea) | jtbc
+KiKA | kika
+La Xarxa (Catalonia) | laxarxames
+La7 | la7play.it
+LeTV | le,leplaylist
+LiTV (Taiwan) | litv
+LNK (Lithuania) | lnk
+Locipo (Japan) | locipo
+LRT (Lithuania) | lrtvod,lrtstream
+LSM Replay (Latvia) | lsmreplay,lsmltvembed,lsmlrembed
+Maariv (Israel) | maariv.co.il
+Mango TV | mangotv
+MBN (Korea) | mbn
+MDR | mdr
+MediaKlikk (Hungary) | mediaklikk
+Mediaset Infinity (Italy) | mediaset,mediasetshow
+Mega TV (Greece) | megatvcom
+mewatch and Toggle (Singapore) | mewatch,toggle
+MTG and Viaplay | mtg
+MTV | mtv
+Māori Television | maoritv
+Nate TV (Korea) | nate
+National Geographic | nationalgeographictv
+NBC | nbc
+NDR | ndr
+NHK and NHK for School | nhkvod,nhkforschoolbangumi
+Nick | nick.com
+Noovo and tv5unis (Canada) | tv5unis
+Nova (Czech Republic) | nova,novaembed
+Nova Play (Bulgaria) | novaplay
+Now Canal (Portugal) | nowcanal
+NPO (Netherlands) | npo,npo.nl,anderetijden,vpro,wnl
+NRK (Norway) | nrk,nrktv
+NTV (Japan) | cu.ntv.co.jp
+NTV (Russia) | ntv.ru
+Open TV (Greece) | tvopengr
+Outside TV | outsidetv
+PBS and PBS Kids | pbs,pbskids
+Phoenix | phoenix.de
+Play Suisse | playsuisse
+Polsat Go | polsatgo
+Prima (Czech Republic) | iprima,iprimacnn
+puhutv (Turkey) | puhutv
+Rai and RaiPlay (Italy) | rai,raiplay,raicultura,raisudtirol
+RCTI+ (Indonesia) | rctiplus
+Red Bull TV | redbull,redbulltv
+RTL (Luxembourg) | rtl.lu
+RTL (Netherlands) | rtl.nl
+RTP (Portugal) | rtp
+RTV Slovenija | rtvslo.si
+RTVC (Colombia) | rtvcplay,rtvckaltura
+RTVE (Spain) | rtve.es
+RTÉ (Ireland) | rte
+RÚV (Iceland) | ruv,ruv.is
+S4C | s4c
+SBS (Australia) | sbs
+SBS (Korea) | sbs.co.kr
+Science Channel | sciencechannel
+Scripps Networks | scrippsnetworks
+ServusTV | servus
+Shahid | shahid
+Sky (Italy) | sky.it,video.sky.it,player.sky.it
+Sky Arte (Italy) | arte.sky.it
+Smotrim (Russia) | smotrim
+Sohu TV | sohu
+South Park | southpark,southparkstudios
+SR (Saarland) | sr
+SRF and RTS (Swiss public TV) | srgssr,srgssrplay
+Star TV (Turkey) | startv
+STV | stv
+STVR (Slovakia) | stvr
+SVT (Sweden) | svt
+Syfy | syfy
+Szeged TV | sztvhu
+Tarang Plus (India) | tarangplus
+TBS | tbs
+TBS (Japan) | tbsjp
+Tele 13 (Chile) | tele13
+Tele 5 | tele5
+Telecaribe | telecaribeplay
+Telecinco and Cuatro (Spain) | telecinco
+Telewebion (Iran) | telewebion
+Tencent Video | vqq
+TF1 and TF1+ | tf1,wat.tv
+This Old House | thisoldhouse
+ThreeNow (New Zealand) | mediaworksnzvod
+TLC | tlc
+Toggo | toggo
+Toon Goggles | toongoggles
+Travel Channel | travelchannel
+TRT Çocuk | trtcocukvideo
+TV 2 (Denmark) | tv2dk
+TV 2 (Norway) | tv2
+TV Noe | tvnoe
+TV2 Play (Hungary) | tv2play.hu,tv2playseries.hu
+TV3 Play (Baltics) | tvplayhome
+TV4 (Sweden) | tv4
+TV5Monde | tv5monde
+TV8 (Italy) | tv8.it
+TVA+ (Canada) | tvaplus
+TVC (Russia) | tvc
+TVer (Japan) | tver
+TVI Player (Portugal) | tviplayer
+TVO (Ontario) | tvo
+TVP (Poland) | tvp
+Télé-Québec | telequebec
+USA Network | usanetwork
+VH1 | vh1.com
+Vidio (Indonesia) | vidio
+VRT MAX (Belgium) | vrt,vrtmax
+VTM and Medialaan (Belgium) | medialaan,vtm
+VTV (Vietnam) | vtv,vtvgo
+WDR | wdr,wdrelefant,wdrpage
+WP Pilot (Poland) | wppilot
+Yle Areena (Finland) | yleareena
+Youku
+ZDF | zdf
+
+## Streaming services, films and anime
+> Paid and free streaming services, film archives and trailers. Most paid services need you to sign in, so use **Use cookies from**. ClipClaw can't download anything protected by DRM, which rules out Netflix, Disney+, Prime Video and most other big subscription services.
+1&1 TV | einsundeinstv
+Allociné trailers | allocine
+Amazon miniTV | amazonminitv
+Amazon MX Player | mxplayer
+Angel Studios | angel
+Animation Digital Network | adn
+BBV TV | bbvtv
+Beacon | beacontv
+Bilibili anime | bilibilibangumi
+Charlie Rose | charlierose
+Cineteca Milano | cinetecamilano
+Cineverse
+Croatian Film | croatian.film
+Culture Unplugged | cultureunplugged
+CuriosityStream | curiositystream
+Discovery+ | discoveryplus
+DPlay | dplay
+Dropout
+Epicon
+EWE TV | ewetv
+FilmArchiv Austria | filmarchiv
+Filmweb
+Floatplane
+Free TV (freetv.com) | freetv,freetvmovies
+Glattvision TV | glattvisiontv
+Harpodeon
+HIDIVE | hidive
+Historic Films | historicfilms
+HitRecord
+Hotstar | hotstar
+Hungama
+iflix
+IMDb trailers | imdb
+ivi | ivi
+KinoPoisk
+M-net TV | mnettv
+Magellan TV | magellantv
+Massengeschmack TV | massengeschmack.tv
+Moviepilot trailers | moviepilot
+MySpass | myspass
+Mzaalo
+Nebula
+NetPlus TV | netplustv
+Netzkino
+NFB (National Film Board of Canada) | nfb
+Nowness
+NZ On Screen | nzonscreen
+OF TV | oftv
+OnDemandChina | ondemandchinaepisode
+OnDemandKorea
+Osnatel TV | osnateltv
+Paramount Press Express | paramountpressexpress
+peer.tv | peer.tv
+Popcorn TV (Italy) | popcorntv
+Popcorntimes | popcorntimes
+Quantum TV | quantumtv
+Rooster Teeth | roosterteeth
+Rotten Tomatoes trailers | rottentomatoes
+RT Documentary | rtdocumentry
+SAK TV | saktv
+Salt TV | salttv
+Sauce+ | sauceplus
+ShemarooMe
+Soft White Underbelly | softwhiteunderbelly
+SonyLIV
+Soviet's Closet | sovietscloset
+Star Trek | startrek
+Teamcoco
+The Chosen | thechosen
+TrueID | trueid
+Tubi | tubitv
+Tvigle
+VHX and Vimeo OTT | vhx
+ViewLift | viewlift
+Viu | viu,viuottindonesia
+VR SQUARE | vrsquare
+VTX TV | vtxtv
+Waly TV | walytv
+WeTV | wetv
+Z-aN | zan
+Zattoo | zattoo
+
+## News, newspapers and magazines
+> Videos on news sites and in online articles.
+ABC News (US) | abcnews
+Aeon | aeonco
+Aktuálně.cz (DVTV) | dvtv
+Al Jazeera English | aljazeera
+Anvato (US TV news sites) | anvato
+APA (Austria) | apa
+Arc Publishing news sites | arcpublishing
+Bergens Tidende | bt
+BFM TV | bfmtv
+Bild | bild
+Bloomberg
+Boston Globe | bostonglobe
+Breitbart | breitbart
+Business Insider | businessinsider
+BuzzFeed
+CBS News and local CBS stations | cbsnews,cbslocal
+CGTN
+CNBC | cnbcvideo
+CNN | cnn
+CNN Indonesia | cnnindonesia
+Condé Nast (Vogue and Wired) | condenast
+Corriere della Sera (RCS) | rcs
+CP24
+Cracked
+Crooks and Liars | crooksandliars
+CTS News (Taiwan) | ctsnews
+CTV News | ctvnews
+Dagbladet | dbtv
+Daily Mail | dailymail
+Daily Wire | dailywire
+Democracy Now! | democracynow
+Der Spiegel | spiegel
+Detik | detikembed
+Digiteka (French news sites) | digiteka
+El País | elpais
+Expressen
+FAZ | faz.net
+FiveThirtyEight
+Fox News and Fox Business | foxnews,foxnewsvideo
+franceinfo | franceinfo
+Gazeta Wyborcza | wyborcza
+GB News | gbnews
+GEDI (La Repubblica and La Stampa) | gedidigital
+Germanupa | germanupa
+Glomex (German news sites) | glomex
+Golem.de | golem
+Heise
+HuffPost | huffpost
+Il Post | ilpost
+Iltalehti
+Inc. | inc
+Internazionale
+Israel National News | israelnationalnews
+Kicker
+Kompas | kompasvideo
+LCI
+Le Figaro | lefigarovideoembed,lefigarovideosection
+Le Monde | lemonde
+Life.ru | life
+Liputan6
+Mediaite
+Metacritic
+Mir 24 | mir24.tv
+Mirror | mirrorcouk
+MSN
+n-tv | n-tv.de
+N1 (Balkans) | n1info
+NBC News and NBC local stations | nbcnews,nbcstations
+NewsPicks
+Newsy
+Nexx (German news sites) | nexx
+NOS (Netherlands) | nosnlarticle
+NYT Cooking | nytimescooking
+NYTimes | nytimes
+NZ Herald | nzherald
+NZZ
+onet.pl | onet
+Press TV | presstv
+Rai News | rainews
+RT | rtnews
+Ruptly
+Seznam Zprávy | seznamzpravy
+Sky News | sky
+Sky News Australia | skynewsau
+Telegraaf
+The Epoch Times | epoch
+The Highwire | thehighwire
+The Hollywood Reporter | hollywoodreporter
+The Intercept | theintercept
+The Sun | thesun
+The Wall Street Journal | wsj
+The Washington Post | washingtonpost
+The Weather Channel | theweatherchannel
+TMZ
+Toronto Star | thestar
+TRT World | trtworld
+TruNews
+TVA Nouvelles | tvanouvelles
+Tweakers
+UDN (Taiwan) | udnembed
+UOL (Brazil) | uol.com.br
+USA Today | usatoday
+Vox Media | voxmedia
+Vísir (Iceland) | visir
+Yahoo | yahoo
+Zetland | zetlanddkarticle
+
++> ClipClaw adds News Corp Australia's sites with its own yt-dlp plugin: news.com.au, NT News, the Herald Sun, The Daily Telegraph, The Courier-Mail, The Advertiser (adelaidenow), The Mercury, the Geelong Advertiser, the Cairns Post, the Townsville Bulletin, the Gold Coast Bulletin, The Australian, The Weekly Times, CODE Sports and Kids News.
+
+## Sport
+> Leagues, clubs and sports channels.
+Bundesliga
+DFB TV | tv.dfb.de
+ESPN | espn,watchespn,espnarticle
+ESPNcricinfo | espncricinfo
+ETTU TV (table tennis) | ettutv
+European Tour golf | europeantour
+Eurosport | eurosport
+FC Zenit | fczenit
+FIFA | fifa
+FootyRoom
+Formula 1 | formula1
+Fox Sports | foxsports
+Gaskrank (motorbikes) | gaskrank
+Masters golf | masters
+Match TV (Russia) | matchtv
+Matchi TV | matchitv
+MLB | mlb
+MLS | mlssoccer
+NASCAR Classics | nascarclassics
+NFHS Network | nfhsnetwork
+NFL | nfl.com
+NHL | nhl.com
+NRL Watch | nrlwatch
+Olympics | olympicsreplay,nbcolympics
+OneFootball
+Peloton
+Perform Group (DAZN) | performgroup
+PGA Tour | pgatour
+Pinkbike
+PokerGO | pokergo
+Premiership Rugby | premiershiprugby
+SEN (Australia) | sen
+Sport Europe | sporteurope
+Sport5 (Israel) | sport5
+Tennis TV | tennistv
+UFC Fight Pass | ufctv
+Veo | veo
+Volej TV | volejtv
+Wimbledon
+Win Sports (Colombia) | winsportsvideo
+Wrestle Universe | wrestleuniverse
+WWE
+
+## Music
+> Music sites, concerts and sound clips. Tick **Audio only** to save just the sound.
+Apple Music | apple
+Asobi Stage | asobistage,asobichannel
+Audiodraft
+Audiomack
+Audius
+Bandcamp
+BandLab | bandlab
+Beatport
+Bilibili music | bilibiliaudio
+Blerp sound clips | blerp
+Clyp
+Damtomo (karaoke) | damtomo
+Digital Concert Hall (Berlin Phil) | digitalconcerthall
+Discogs
+e+ (eplus) live concerts | eplus
+eggs
+Epidemic Sound | epidemicsound
+Freesound
+Genius
+Graspop | graspop
+HearThis.at | hearthisat
+Hungama Music | hungamasong,hungamaalbumplaylist
+Hype Machine | hypem
+IDAGIO | idagio
+Jamendo
+JioSaavn | jiosaavn
+Last.fm | lastfm
+MagentaMusik
+Medici.tv | medici
+Melon | melonvod
+Mixcloud | mixcloud
+Monster Siren | monstersiren
+Monstercat
+MuseScore
+Mx3 (Switzerland) | mx3
+Neko Hacker | nekohacker
+NetEase Cloud Music | netease
+Nina Protocol | ninaprotocol
+NTS Radio | nts.live
+Palco MP3 | palcomp3
+Philharmonie de Paris | philharmoniedeparis
+Pia Live | pialive
+Piapro
+Q-dance | qdance
+QQ Music | qqmusic
+ReverbNation
+Rinse FM | rinsefm
+SampleFocus
+SoundCloud | soundcloud
+SPWN
+Stage+ (Deutsche Grammophon) | stageplusvodconcert
+StreetVoice
+theater complex town | theatercomplextown
+Universal Music (Germany) | umg
+Vevo
+Weverse
+Whyp
+Yandex Music | yandexmusic
+Zaiko
+Zing MP3 | zingmp3
+
+## Podcasts, radio and audiobooks
+> Podcast hosts, radio stations and their archives. Tick **Audio only** to save just the sound.
+Acast
+ARD Audiothek | ardaudiothek
+Art19
+Audioboom | audioboom
+CamFM | camfm
+CJSW
+Daily Wire podcasts | dailywirepodcast
+Deutschlandfunk | dlf
+FranceCulture | franceculture
+Global Player (Capital and Heart) | globalplayer
+iHeartRadio | iheartradio
+iVoox | ivoox
+Libsyn
+Listen Notes | listennotes
+LRT Radio | lrtradio
+Mave | mave
+Megaphone | megaphone.fm
+Mixlr recordings | mixlrrecoring
+Mujrozhlas (Czech Radio) | mujrozhlas
+NHK Radio | nhkradiru,nhkradionewspage
+NJOY | njoy
+Noice | noicepodcast
+NPR | npr
+NRK Radio podcasts | nrkradiopodkast
+Omny.fm | omnyfm
+OnePlace | oneplacepodcast
+onsen
+ORF FM4 | orf
+Player FM | playerfm
+Podbay | podbayfm
+Podchaser
+Polskie Radio | polskieradio
+PrankCast
+PRX | prx
+QingTing FM | qingting
+Radiko | radiko
+Radio 1 (Belgium) | radio1be
+Radio France | radiofrance
+Radio Kapitał | radiokapital
+Radio Radicale | radioradicale
+Radio Zet | radiozetpodcast
+Radio-Canada | radiocanada
+Radlive | radlive
+RaiPlay Sound | raiplaysound
+Ride Home | ridehome
+Rozhlas (Czech Radio) | rozhlas
+Rozhlas Vltava | rozhlasvltava
+RTL Radio (Luxembourg) | rtllulive,rtluradio
+RTRFM
+Simplecast
+Spreaker
+Sveriges Radio | sverigesradio
+The Guardian podcasts | theguardianpodcast
+This American Life | thisamericanlife
+TOK FM | tokfm
+TuneIn | tunein
+Vocaroo
+Wyborcza podcasts | wyborczapodcast
+Ximalaya
+
+## Courses, lectures and talks
+> Online courses, university lectures, conference talks and webinars. Paid courses need you to sign in.
+Academic Earth | academicearth
+Adobe TV | adobetv
+Alura
+Amara
+Arnes Video (Slovenia) | video.arnes.si
+BerufeTV | berufetv
+Bilibili courses | bilibilicheese
+Blackboard Collaborate | blackboardcollaborate
+Bpb (German civic education) | bpb
+BrainPOP
+Brilliant Pala | brilliantpala
+Cellebrite
+Cisco Live | ciscolive
+Craftsy
+Cybrary
+DrTalks
+egghead
+Fathom | fathom
+Français Facile (RFI) | francaisfacile
+Frontend Masters | frontendmasters
+GetCourse | getcourseru
+GoTo Stage | gotostage
+InfoQ
+ITProTV
+JoVE | jove
+Khan Academy | khanacademy
+Kodeco (raywenderlich.com) | raywenderlich
+KTH Play | kth
+Laracasts
+Learning on Screen | learningonscreen
+Lecturio
+Lumni
+media.ccc.de
+Mediasite
+Microsoft Learn and Build | microsoftlearn,microsoftbuild,microsoftmedius,microsoftembed
+MIT OpenCourseWare | ocw.mit.edu
+MIT TechTV | techtv.mit.edu
+NetApp | netapp
+NHK for School | nhkforschool
+Nobel Prize | nobelprize
+NRK Skole | nrkskole
+O'Reilly (Safari Books Online) | safari
+ON24 | on24
+Opencast
+Packt | packtpub
+Panopto
+Platzi
+Pluralsight
+PyVideo | pyvideo
+RBG TUM | rbgtum
+@Scale | atscaleconfevent
+SchoolTV (Netherlands) | schooltv
+Slideshare and SlidesLive | slideshare,slideslive
+Stockholm University Play | screen9
+Studyflix
+Teachable | teachablecourse
+TED | ted
+Treehouse | teamtreehouse
+TU Graz Tube | tubetugraz
+Udemy
+Université de Strasbourg | unistra
+UR Play (Sweden) | urplay
+VideoLectures.NET | viidea
+Web of Stories | webofstories
+Webex recordings | ciscowebex
+Zoom recordings | zoom
+
+## Parliaments and government
+> Live and recorded debates and meetings.
+Bundestag
+C-SPAN | cspan
+CPAC
+European Parliament | europarlwebstream
+Japanese House of Councillors | sangiin
+Japanese House of Representatives | shugiinitv
+KommuneTV (Norwegian council meetings) | kommunetv
+Parliament Live (UK) | parliamentlive.tv
+Parlview (Australia) | parlview
+TVW (Washington State) | tvw
+United Nations Web TV | unitednationswebtv
+US Senate | senate.gov
+
+## Archives, museums and libraries
+> Film, TV and web archives.
+altCensored | altcensored
+Elonet (Finland) | elonet
+EUscreen | euscreen
+Ina (France) | ina
+Internet Archive | archive.org
+Library of Congress | loc
+Moving Image Archive (Scotland) | movingimage
+Wayback Machine | web.archive
+Wikimedia Commons | wikimedia.org
+Yorkshire and North East Film Archive | yfanefa
+
+## Shopping and brands
+> Product videos on shopping sites and brand pages.
+Alibaba
+Amazon product and review videos | amazonstore,amazonreviews
+Audi MediaCenter | audimedia
+eBay | ebay
+GoPro
+Groupon
+HSE (Home Shopping Europe) | hseproduct,hseshow
+Kickstarter
+LEGO | lego
+Shopify shops (product pictures)
+
+## Video players and hosting services
+> Companies that host videos for other websites. When a page plays its video with one of these, paste the page's link and ClipClaw usually finds the video. yt-dlp also finds a plain video on most other web pages, even ones this list doesn't name.
+23video | 23video
+3Q SDN | 3qsdn
+Bitmovin
+Blogger and WordPress video embeds | blogger.com,wordpress
+BoxCast | boxcastvideo
+Brightcove
+Bunny Stream | bunnycdn
+Camtasia | camtasiaembed
+Clipchamp
+Cloudflare Stream | cloudflarestream
+CloudyCDN
+Dacast
+Digiview | digiview
+Elementor | elementorembed
+Embedly
+JStream | jstream
+JW Player | jwplatform
+Kaltura
+Loom | loom
+MainStreaming
+Mangomolo | mangomolo
+MediaStream | mediastream
+Muse.ai | museai
+Mux | mux
+Piksel
+Plyr | plyrembed
+Rudo Video | rudovideo
+Screencast-O-Matic | screencastomatic
+Screencast.com | screencast
+Screencastify
+ScreenRec
+Sibnet | sibnetembed
+SproutVideo
+Streaks | streaks
+Subsplash | subsplash
+thePlatform | theplatform
+Uliza | uliza
+uplynk
+uStudio
+VideoKen | videokenplayer
+VideoPress
+Vidflex
+Vidly
+vids.io
+Vidyard
+ViMP
+Viously | viously
+VOD Platform | vodplatform
+Vox Media Volume | voxmediavolume
+Webcaster
+WimTV
+Wistia
+Zype
+
+## Cloud storage and file sharing
+> Shared links to video, audio and picture files.
+Box
+Catbox
+CyberFile
+Dropbox
+filester.me
+Gofile
+Google Drive | googledrive
+Koofr
+MixDrop
+OneDrive and SharePoint | sharepoint
+ownCloud and Nextcloud shares | owncloud
+Photobucket
+pixeldrain
+Tungsten
+Uploadir
+webmshare
+Yandex Disk | yandexdisk
+
+## Pictures, art and photography
+> gallery-dl saves the pictures on these sites. A link to a gallery, profile or search saves everything in it.
+35PHOTO
+500px
+Adobe Lightroom
+Adobe Portfolio
+AIBooru
+Architizer
+Are.na
+ArtStation
+Behance
+Bluesky pictures
+BOOTH
+Ci-en
+Civitai
+Comedy Wildlife Photography Awards
+Danbooru
+Derpibooru
+Desktopography
+DeviantArt
+e926
+Fantia
+Flickr
+foriio
+Fur Affinity
+Furbooru
+Gelbooru
+Imgur albums
+Inkbunny
+Instagram profiles and posts
+Itaku
+itch.io
+Kabe-uchi Room (かべうち)
+Konachan
+Lexica
+Listal
+LOFTER
+Mangoxo
+Mastodon servers
+Misskey
+Naver Blog
+Niconico Seiga
+nijie
+Pexels
+PhotoVogue
+Piczel
+Pillowfort
+Pinterest pictures
+pixiv
+pixivFANBOX
+Pixnet
+Plurk
+Poipiku
+Ponybooru
+Reddit galleries and pictures
+Safebooru
+Sakugabooru
+SlickPic
+SmugMug
+Speaker Deck
+SteamGridDB
+SubscribeStar
+Tenor
+Toyhouse
+Tumblr pictures
+Twibooru
+Unsplash
+VSCO
+Wallhaven
+Wallpaper Cave
+Weasyl
+WikiArt
+X (Twitter) pictures
+Xfolio
+yande.re
+Zerochan
+
+## Image hosts
+> gallery-dl saves the pictures from these image hosting sites.
+Acidimg
+ImageBam
+ImageChest
+ImagePond
+ImageShack
+ImageTwist
+Imagevenue
+ImgBB
+imgbox
+Imgclick
+ImgDrive
+imgpile
+IMGPV
+Imgspice
+ImgTaxi
+imgth
+ImgWallet
+IMX.to
+JPG Fish
+Lensdump
+PicState
+PiXhost
+Postimages
+Putmega
+S3ND
+SilverPic
+TurboImageHost
+Vipr.im
+
+## Comics, manga and webtoons
+> gallery-dl saves the pages as pictures. A chapter link saves that chapter, and a series link saves every chapter.
+Comic Vine
+Comick
+Dandadan
+Danke fürs Lesen
+Dynasty Reader
+HiperDEX
+KaliScan
+Keenspot
+Komikcast
+Madokami
+Manga Fox
+Manga Here
+MangaDex
+MangaFire
+MangaFreak
+MangaKakalot
+MangaNato
+MangaNelo
+MangaPark
+MangaRead
+MangaReader
+MangaTaro
+MangaTown
+Naver Webtoon
+Rawkuma
+Read Comic Online
+Sen Manga
+Tapas
+TCB Scans
+WEBTOON
+Weeb Central
+WeebDex
+
+## Image boards and forums
+> gallery-dl saves the pictures and videos in a thread or board.
+2ch
+2chen
+4archive
+4chan
+4chanarchives
+4plebs
+8chan
+8kun
+94chan
+Arcalive
+arch.b4k.dev
+Archived.Moe
+Desuarchive
+Endchan
+Fireden
+Futaba Channel
+JoyReactor
+Kohlchan
+Palanq
+Raddle
+RebeccaBlackTech
+Warosu
+
+## Blogs, wikis and other sites
+> gallery-dl saves the pictures and files on these sites. Stories on Archive of Our Own and pixiv novels are saved as documents.
+Archive of Our Own (fan fiction)
+Azur Lane Wiki
+Blogger and Blogspot
+Bulbapedia
+Fandom
+HatenaBlog
+Issuu (magazines) | issuu
+Khinsider (game soundtracks)
+livedoor Blog
+MediaWiki sites
+PidgiWiki
+pixiv novels
+Short links from bit.ly and t.co
+Super Mario Wiki
+Telegraph (telegra.ph)
+wiki.gg
+Wikimedia and Wikispecies
