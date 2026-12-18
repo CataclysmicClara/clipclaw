@@ -393,6 +393,27 @@ class Shots:
         dlg.geometry("+0+0")
         self.save(name, dlg)
 
+    def shot_pixiv_sign_in(self, name):
+        """The Sign in to Pixiv window as Windows shows it, where the browser
+        hands the code straight to ClipClaw, waiting for the sign-in."""
+        import webbrowser
+
+        from clipclaw import pixiv
+
+        handler = pixiv.register_handler, pixiv.unregister_handler, webbrowser.open
+        pixiv.register_handler, pixiv.unregister_handler = (lambda: True), (lambda: None)
+        webbrowser.open = lambda url: True
+        try:
+            self.root, app = self.window(show_advanced=True)
+            app.open_pixiv_sign_in()
+            self.pump(300)
+            dlg = app.pixiv_dlg
+            [b for b in _buttons(dlg) if b.cget("text") == "Open Pixiv sign-in"][0].invoke()
+            dlg.geometry("+0+0")
+            self.save(name, dlg)
+        finally:
+            pixiv.register_handler, pixiv.unregister_handler, webbrowser.open = handler
+
     def shot_update_offer(self, name):
         self.root, app = self.window()
         app.pending_update = (self.newer, "https://files.pythonhosted.org/example.whl")
@@ -401,6 +422,14 @@ class Shots:
         dlg = [w for w in self.root.winfo_children() if isinstance(w, self.tk.Toplevel)][-1]
         dlg.grab_release()
         self.save(name, dlg)
+
+
+def _buttons(widget):
+    """Every ttk button inside widget."""
+    for child in widget.winfo_children():
+        if child.winfo_class() == "TButton":
+            yield child
+        yield from _buttons(child)
 
 
 class _Raw:

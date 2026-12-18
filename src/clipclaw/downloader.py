@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import extras, paths, router, subtitles
+from . import extras, paths, pixiv, router, subtitles
 from .tsclean import TsCleaner, clean_file
 from .settings import AUDIO_M4A, QUALITY_MP4, VERTICAL_ROTATE, Settings
 
@@ -1502,6 +1502,12 @@ def build_other_args(tool: str, url: str, dest: Path, settings: Settings) -> Lis
         # output.mode=pipe prints each saved file's path on a line of its
         # own, and "# path" for one it already had.
         args = ["--config-ignore", "--no-colors", "-o", "output.mode=pipe", "-d", str(dest)]
+        # Pixiv needs the sign-in saved by Sign in to Pixiv (see pixiv.py).
+        # It's in a config file of its own, so it never shows on a
+        # command line.
+        login = pixiv.config_for_gallery_dl() if router.gallery_only(url) else None
+        if login:
+            args += ["-c", str(login)]
         if cookies:
             args += ["--cookies-from-browser", cookies]
         if settings.audio_only:
@@ -1734,8 +1740,13 @@ class Job:
         return True
 
     def chain(self, url: str) -> List[router.Step]:
-        """The tools to try for url, in order (see router.py)."""
-        return router.chain(url, self.settings.other_downloaders, self.tools.extras, self.live)
+        """The tools to try for url, in order (see router.py). A Pixiv link
+        with gallery-dl off or missing stops here with what to do, rather
+        than going to yt-dlp, which can't read Pixiv."""
+        steps = router.chain(url, self.settings.other_downloaders, self.tools.extras, self.live)
+        if not self.live and router.gallery_only(url) and all(s.tool != router.GALLERY_DL for s in steps):
+            raise RuntimeError(pixiv.NEEDS_GALLERY_DL)
+        return steps
 
     def run(self, url: str, whole_playlist: bool = False) -> List[Path]:
         if self._cancel.is_set() or self._stop.is_set():
@@ -1887,6 +1898,8 @@ class Job:
                     n, total = int(m["n"]), int(m["total"])
                     self.progress(f"Downloading post {n} of {total}", 100.0 * (n - 1) / total)
             elif tool == router.GALLERY_DL:
+                if "oauth:pixiv" in line:
+                    continue  # ClipClaw signs in itself: see pixiv.explain below
                 path = line[2:] if line.startswith("# ") else line
                 path = path[4:] if path.startswith("\\\\?\\") else path
                 if os.path.isabs(path) and os.path.isfile(path):
@@ -1912,6 +1925,8 @@ class Job:
         if proc.returncode != 0:
             if tool == router.GALLERY_DL and proc.returncode == GALLERY_DL_NO_EXTRACTOR:
                 message = "gallery-dl doesn't support this link"
+            elif tool == router.GALLERY_DL and pixiv.explain(last_error):
+                message = pixiv.explain(last_error)
             else:
                 message = last_error or (tail[-1] if tail else f"{tool} exited with code {proc.returncode}")
             if not files:

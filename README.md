@@ -67,6 +67,7 @@ The log box says in plain words what yt-dlp is doing, for example "Asking YouTub
 | Download whole playlists and channels | Off | Downloads every video in a playlist or channel link. With it off, a link like `watch?v=...&list=...` gets only that one video. |
 | Use gallery-dl, you-get and Instaloader when they suit a link better | On | Sends picture galleries, Instagram and some Chinese video sites to the tool that suits them, and hands a link on when yt-dlp can't get it (see below). Off, every link goes to yt-dlp and those three aren't checked for updates. |
 | Use cookies from | Off, Firefox | Lets yt-dlp use your sign-in from a browser (see below). The box is off every time the app opens. The browser you picked last time is remembered. |
+| Sign in to Pixiv (button) | Not signed in | Gets the one-time Pixiv sign-in gallery-dl needs for Pixiv links (see [Pixiv sign-in](#pixiv-sign-in)). The note beside it says whether you're signed in. |
 | Only part of the video | Off | Downloads only the part between the two times (see below). Not saved: it's off and blank every time the app opens. |
 
 **Live stream** sits in the main options, above **Show advanced options**. Everything from **Audio language** down is under **Show advanced options**, which opens the section and makes the window taller. Nothing above it moves and the window doesn't get wider: see [Window layout](#window-layout). While it's closed, the text next to the button lists any of those options that are on, so a hidden setting never changes a download by surprise. A long list wraps instead of widening the window. ClipClaw remembers whether you left it open.
@@ -214,7 +215,8 @@ On Twitch, paste the channel link. When the channel is offline, yt-dlp reports "
 
 | Links | Chain | Passed on when |
 | --- | --- | --- |
-| Pixiv, DeviantArt, ArtStation, Danbooru, Gelbooru, Safebooru, e621, Wallhaven, Behance, imgbox; Imgur albums, Reddit galleries, direct `i.imgur.com` and `i.redd.it` pictures | gallery-dl, yt-dlp | any failure |
+| Pixiv (`router.GALLERY_ONLY`) | gallery-dl | nothing to pass on to: yt-dlp has no Pixiv extractor |
+| DeviantArt, ArtStation, Danbooru, Gelbooru, Safebooru, e621, Wallhaven, Behance, imgbox; Imgur albums, Reddit galleries, direct `i.imgur.com` and `i.redd.it` pictures | gallery-dl, yt-dlp | any failure |
 | X (Twitter), Reddit, Tumblr, Flickr, Imgur, Pinterest, Bluesky | yt-dlp, gallery-dl | any failure, such as "No video could be found in this tweet" |
 | Instagram profiles, `/p/` posts, stories | Instaloader, yt-dlp | any failure |
 | Instagram `/reel/` and `/tv/` | yt-dlp, Instaloader | any failure |
@@ -224,13 +226,13 @@ On Twitch, paste the channel link. When the channel is offline, yt-dlp reports "
 
 Before the chain runs, `Job.run` and `Job.expand` pass the link through `router.tidy_url`, and the log shows the result when it changes (`Tidied the link to ...`). **Find this video's languages** does the same. For Bilibili links it removes a language segment in front of the path (`/en/video/...` becomes `/video/...`; also `/xx-yy/`, before `video`, `bangumi`, `festival`, `list`, `medialist`, `audio` and `cheese`) and the tracking keys in `router.TRACKING_KEYS` (`trackid`, `spm_id_from`, `vd_source`, `share_*` and others) plus any `utm_*`. `p`, `t`, `bvid`, `fid` and other keys stay. yt-dlp's `BiliBiliIE` doesn't match the `/en/` form, so without this the link fell through to the generic extractor, which picked the web page itself as "format 0" and stopped at "The extracted extension ('html') is unusual". Every other site's links pass through unchanged apart from surrounding spaces.
 
-A tool that isn't installed is left out of the chain, and Live stream always uses yt-dlp alone. When every tool fails, the error names each one. With **Download whole playlists and channels**, a link whose chain starts with another tool isn't split by yt-dlp first, and one that yt-dlp can't list goes to the next tool whole.
+A tool that isn't installed is left out of the chain, and Live stream always uses yt-dlp alone. A Pixiv link whose chain has no gallery-dl left (the tick box off, or gallery-dl missing) fails in `Job.chain` with `pixiv.NEEDS_GALLERY_DL` rather than going to yt-dlp, and so does `Job.expand`. When every tool fails, the error names each one. With **Download whole playlists and channels**, a link whose chain starts with another tool isn't split by yt-dlp first, and one that yt-dlp can't list goes to the next tool whole.
 
 How each one runs (`build_other_args`):
 
 | Tool | Arguments | Files |
 | --- | --- | --- |
-| gallery-dl | `--config-ignore --no-colors -o output.mode=pipe -d <folder>`, plus `--cookies-from-browser`, and with Audio only `--filter "extension not in (...pictures...)"` | The paths it prints, one per line. `# path` is a file it already had. Exit code 64 means it has no extractor for the link. |
+| gallery-dl | `--config-ignore --no-colors -o output.mode=pipe -d <folder>`, plus `-c <pixiv-login.json>` for a Pixiv link once you've signed in, `--cookies-from-browser`, and with Audio only `--filter "extension not in (...pictures...)"` | The paths it prints, one per line. `# path` is a file it already had. Exit code 64 means it has no extractor for the link. |
 | Instaloader | `--dirname-pattern <folder>/Instagram/{profile} --filename-pattern {date_utc}_UTC_{shortcode} --no-metadata-json --no-captions --no-video-thumbnails --no-profile-pic`, plus `--load-cookies`, `--stories-only` for a stories link and `--no-pictures` with Audio only. The target is `-<shortcode>` for a post and the account name for a profile. | New or changed files under `<folder>/Instagram` |
 | you-get | `--no-caption -o <folder>`, plus `--playlist` with playlists on | New files in `<folder>` |
 
@@ -241,6 +243,26 @@ They run with the Python ClipClaw runs on (`python.exe` rather than `pythonw.exe
 `tests/test_bilibili.py` checks `tidy_url`, that yt-dlp's Bilibili extractor takes the tidied link, the certificate retry below, and that the launcher gets you-get past the missing dukpy.
 
 `tests/test_other_downloaders.py` checks the chains, the arguments, the install and update steps, and runs stand-in tools to check the hand-over between tools, the files that are found, the folders they end up in and Audio only.
+
+### Pixiv sign-in
+
+gallery-dl reads Pixiv through the phone app's API (`PixivAppAPI`), which needs an OAuth refresh token. Without one it stops with `AuthenticationError: 'refresh-token' required. Run gallery-dl oauth:pixiv to get one.` `pixiv.py` does what `gallery-dl oauth:pixiv` does, behind **Sign in to Pixiv** in the advanced options:
+
+1. `pixiv.login_url` makes a PKCE verifier (`secrets.token_urlsafe(32)`) and opens `https://app-api.pixiv.net/web/v1/login?code_challenge=<S256 of it>&code_challenge_method=S256&client=pixiv-android` in the browser.
+2. After the user signs in, Pixiv redirects to `.../web/v1/users/auth/pixiv/callback?state=...&code=...`, which redirects to `pixiv://account/login?code=...&via=login`. The code lasts about 30 seconds.
+3. `pixiv.exchange` posts the code and verifier to `https://oauth.secure.pixiv.net/auth/token` (`grant_type=authorization_code`) with the Android app's public client id and secret, the same ones gallery-dl uses, and gets back `refresh_token` and `user`.
+4. `pixiv.save` writes `pixiv-login.json` in the settings folder (`paths.config_dir()`, mode 0600) as a gallery-dl config file: `{"extractor": {"pixiv": {"refresh-token": ...}}, "clipclaw": {"pixiv-name": ...}}`. `build_other_args` passes it with `-c` for Pixiv links only. gallery-dl loads `-c` files even with `--config-ignore`. The token never goes on a command line or into the log.
+
+How the code gets from the browser to ClipClaw:
+
+- **Windows:** while the sign-in window is open, `pixiv.register_handler` makes ClipClaw the handler for `pixiv:` links under `HKEY_CURRENT_USER\Software\Classes\pixiv`, with the command `"<pythonw.exe>" -I -m clipclaw --pixiv-callback "%1"`. `-I` keeps the browser's current folder off `sys.path`. `gui.main` sees `--pixiv-callback` before it builds a window, and `pixiv.handle_callback` writes the link to `pixiv-callback.txt` in the settings folder and exits. The open window checks for that file every half second (`pixiv.take_callback`, which reads it once and deletes it). `pixiv.unregister_handler` removes the key when the sign-in window or ClipClaw closes. If `pixiv:` already belongs to another program, ClipClaw doesn't touch it, and the window shows only the copy-by-hand steps.
+- **Everywhere:** the copy-by-hand steps. The user copies the `callback?state=` address from the browser's developer tools. While a sign-in page is open, the window watches the clipboard every half second and takes anything with `code=` in it that wasn't there when the window opened. The address can also be pasted into the box and sent with **Finish**. `pixiv.parse_code` takes a bare code, the `pixiv://` link or the callback address.
+
+`pixiv.exchange` turns an `invalid_grant` or HTTP 400 into "Pixiv didn't accept the code. Codes only work for about 30 seconds...". The exchange runs on a worker thread and reports back through the `("call", fn, *args)` event.
+
+When gallery-dl still fails, `Job._fetch_other` replaces its last error line with `pixiv.SIGN_IN_HELP` for `'refresh-token' required` and `pixiv.EXPIRED_HELP` for `Invalid refresh token`, and leaves gallery-dl's "Run `gallery-dl oauth:pixiv`" line out of the log. `friendly.py` turns the `[pixiv][warning] No 'PHPSESSID' cookie set` warning into a hint about **Use cookies from**: gallery-dl fills in works the app API hides (`limit_sanity_level`) from the website's own API, which only lists R-18 works for a signed-in browser.
+
+`tests/test_pixiv.py` checks the routing, the error messages, that the token only goes to gallery-dl for Pixiv links and never on the command line, the PKCE link, code parsing, the token exchange against a stand-in, the registry handler against a stand-in `winreg`, and the sign-in window end to end. The real exchange with Pixiv can't run in CI.
 
 ### Certificate errors
 

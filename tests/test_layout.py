@@ -171,7 +171,7 @@ def test_tool_names_beside_the_links_move_nothing(window, scaling, monkeypatch):
     app.url_text.insert("1.0", "\n".join(links))
     root.update()
     assert app.route_text.get("1.0", "end-1c").split("\n") == [
-        "Instaloader/yt-dlp", "gallery-dl/yt-dlp", "yt-dlp/gallery-dl", "yt-dlp",
+        "Instaloader/yt-dlp", "gallery-dl", "yt-dlp/gallery-dl", "yt-dlp",
     ]
     assert root.winfo_reqwidth() <= asked
     assert _layout(root, app) == (width, xs, ys)
@@ -208,3 +208,30 @@ def test_a_long_tool_message_wraps_instead_of_widening(window, scaling, wider):
     root.update()
     assert root.winfo_reqwidth() <= asked
     assert _layout(root, app)[:2] == (width, xs)
+
+
+@pytest.mark.parametrize("scaling", SCALINGS)
+def test_pixiv_sign_in_note_moves_nothing(window, scaling, monkeypatch, tmp_path):
+    """Signing in to Pixiv changes the note beside Sign in to Pixiv. A long
+    account name wraps it to the width already there."""
+    from clipclaw import pixiv
+
+    monkeypatch.setenv("CLIPCLAW_CONFIG_DIR", str(tmp_path))
+    root, app = window(scaling)
+    for shown in (False, True):
+        app._show_advanced(shown)
+        width, xs, ys = _layout(root, app)
+        asked = root.winfo_reqwidth()
+        pixiv.save("token", "A very long Pixiv account name " * 4)
+        app._show_pixiv_state()
+        assert app.pixiv_note.cget("text").startswith("Signed in as A very long")
+        assert root.winfo_reqwidth() <= asked
+        assert _layout(root, app)[:2] == (width, xs)
+        pixiv.sign_out()
+        app._show_pixiv_state()
+        assert _layout(root, app)[:2] == (width, xs)
+    # The Pixiv row fits inside the Options box.
+    root.update()
+    right = app.opt_box.winfo_rootx() + app.opt_box.winfo_width()
+    for w in (app.pixiv_btn, app.pixiv_note):
+        assert w.winfo_rootx() + w.winfo_width() <= right

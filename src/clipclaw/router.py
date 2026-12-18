@@ -8,6 +8,8 @@ clearly better at that kind of link:
   only finds the videos (Pixiv, DeviantArt, Imgur albums, Reddit
   galleries, booru sites). It also gets a try at any link yt-dlp says it
   doesn't support, since it knows hundreds of sites yt-dlp doesn't.
+  Pixiv goes to gallery-dl alone: yt-dlp can't read Pixiv at all, so
+  handing it on would only add "Unsupported URL" to the error.
 * Instaloader: Instagram profiles, image posts and stories. yt-dlp's
   Instagram profile extractor is marked broken, and it only saves the
   videos of a post.
@@ -42,9 +44,12 @@ class Step:
     when: str = ANY  # which failure of the step before passes the link here
 
 
+# Sites only gallery-dl can read: yt-dlp has no extractor for them, and
+# its generic one only ever says "Unsupported URL".
+GALLERY_ONLY = ("pixiv.net",)
 # Sites where the other tool goes first and yt-dlp takes over if it fails.
 GALLERY_FIRST = (
-    "pixiv.net", "deviantart.com", "artstation.com", "danbooru.donmai.us", "gelbooru.com",
+    "deviantart.com", "artstation.com", "danbooru.donmai.us", "gelbooru.com",
     "safebooru.org", "e621.net", "wallhaven.cc", "behance.net", "imgbox.com",
 )
 YOU_GET_FIRST = ("youku.com", "iqiyi.com", "mgtv.com", "v.qq.com", "tv.sohu.com", "le.com")
@@ -175,6 +180,8 @@ def _chain(url: str, host: str) -> List[Step]:
         if is_video:
             return [Step(YTDLP), Step(INSTALOADER)]
         return [Step(INSTALOADER), Step(YTDLP)]
+    if _on(host, GALLERY_ONLY):
+        return [Step(GALLERY_DL)]
     if _on(host, GALLERY_FIRST):
         return [Step(GALLERY_DL), Step(YTDLP)]
     if _on(host, ("imgur.com",)) and (
@@ -192,6 +199,11 @@ def _chain(url: str, host: str) -> List[Step]:
     if _on(host, YOU_GET_AFTER):
         return [Step(YTDLP), Step(YOU_GET)]
     return [Step(YTDLP), Step(GALLERY_DL, UNSUPPORTED)]
+
+
+def gallery_only(url: str) -> bool:
+    """Whether url is on a site only gallery-dl can read (see GALLERY_ONLY)."""
+    return _on(_host(url), GALLERY_ONLY)
 
 
 def passes_on(step: Step, error: str) -> bool:

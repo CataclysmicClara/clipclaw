@@ -8,6 +8,7 @@ import struct
 import subprocess
 import sys
 import threading
+import webbrowser
 import tkinter as tk
 import tkinter.font as tkfont
 import zlib
@@ -22,6 +23,7 @@ from . import (
     friendly,
     guide,
     paths,
+    pixiv,
     router,
     selfupdate,
     settings as settings_mod,
@@ -59,6 +61,7 @@ TOOLS_SHOW = "Show tools and versions"
 TOOLS_HIDE = "Hide tools and versions"
 ADV_SHOW = "Show advanced options"
 ADV_HIDE = "Hide advanced options"
+PIXIV_SIGN_IN = "Sign in to Pixiv"
 # The button above Retry failed says this while a live stream is
 # recording (or waiting to start), and Cancel the rest of the time.
 STOP_RECORDING = "Stop recording"
@@ -148,6 +151,7 @@ class App:
         # gallery-dl, you-get and Instaloader as installed, for the tool
         # names next to the links.
         self.extras_installed = set(extras.available())
+        self.pixiv_dlg: Optional[tk.Toplevel] = None
 
         root.title(f"ClipClaw {__version__}")
         self._set_icon()
@@ -502,8 +506,18 @@ class App:
             wraplength=340,
         ).grid(row=4, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
 
+        # Pixiv: gallery-dl needs a sign-in from Pixiv's phone app (see
+        # pixiv.py). The note wraps to the width the cookies hint already
+        # takes, so signing in or out never widens the window.
+        ttk.Label(adv, text="Pixiv:").grid(row=5, column=0, sticky="w", pady=(6, 0))
+        self.pixiv_btn = ttk.Button(adv, text=PIXIV_SIGN_IN, command=self.open_pixiv_sign_in, width=24)
+        self.pixiv_btn.grid(row=5, column=1, sticky="w", pady=(6, 0))
+        self.pixiv_note = ttk.Label(adv, foreground="#666", wraplength=340)
+        self.pixiv_note.grid(row=5, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
+        self._show_pixiv_state()
+
         section = ttk.Frame(adv)
-        section.grid(row=5, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        section.grid(row=6, column=0, columnspan=3, sticky="w", pady=(8, 0))
         # Off every time the app opens, so a clip setting from last time
         # never cuts a download short by surprise.
         self.section_var = tk.BooleanVar(value=False)
@@ -1181,6 +1195,187 @@ class App:
         send_btn.configure(command=send)
         dlg.bind("<Escape>", lambda e: dlg.destroy())
 
+    # ----------------------------------------------------- Pixiv sign-in
+
+    def _show_pixiv_state(self) -> None:
+        name = pixiv.signed_in()
+        if name is None:
+            self.pixiv_note.configure(text="Not signed in. Pixiv links need this once.")
+        elif name:
+            self.pixiv_note.configure(text=f"Signed in as {name}.")
+        else:
+            self.pixiv_note.configure(text="Signed in.")
+
+    def open_pixiv_sign_in(self) -> None:
+        """The Sign in to Pixiv window (see pixiv.py for how it works)."""
+        if self.pixiv_dlg is not None and self.pixiv_dlg.winfo_exists():
+            self.pixiv_dlg.lift()
+            return
+        dlg = tk.Toplevel(self.root)
+        self.pixiv_dlg = dlg
+        dlg.title("Sign in to Pixiv")
+        dlg.transient(self.root)
+        frame = ttk.Frame(dlg, padding=14)
+        frame.pack(fill="both", expand=True)
+        frame.columnconfigure(0, weight=1)
+        wrap = 470
+        # Windows: the browser hands the code straight to ClipClaw.
+        auto = pixiv.register_handler()
+        state = {"verifier": None, "clip": None, "busy": False}
+        try:
+            # Whatever was on the clipboard before doesn't count.
+            state["clip"] = self.root.clipboard_get()
+        except tk.TclError:
+            pass
+
+        ttk.Label(
+            frame, wraplength=wrap,
+            text="gallery-dl can only read Pixiv with a sign-in from Pixiv's phone app. You do this once. "
+            "ClipClaw keeps the sign-in on this computer and uses it for Pixiv links only. "
+            "It never sees your password.",
+        ).grid(row=0, column=0, sticky="w")
+        steps = (
+            "1. Press Open Pixiv sign-in. Your browser opens Pixiv's sign-in page.\n"
+            "2. Sign in with your Pixiv account.\n"
+        )
+        if auto:
+            steps += (
+                "3. Your browser asks whether to open a program for the pixiv link. It may call it "
+                "Python or pythonw. Allow it, and ClipClaw finishes by itself."
+            )
+        else:
+            steps += "3. Copy the sign-in code, as below."
+        ttk.Label(frame, text=steps, wraplength=wrap, justify="left").grid(row=1, column=0, sticky="w", pady=(10, 0))
+        open_btn = ttk.Button(frame, text="Open Pixiv sign-in")
+        open_btn.grid(row=2, column=0, sticky="w", pady=(10, 0))
+
+        manual = (
+            "If nothing happens after you sign in and the page stays blank, copy the code by hand:\n"
+            if auto else "Copying the code:\n"
+        ) + (
+            "a. Before you sign in, press F12 to open the browser's developer tools, and pick Network.\n"
+            "b. Sign in. When the page goes blank, find the last line starting with callback?state= "
+            "in the Network list.\n"
+            "c. Right-click it and pick Copy, then Copy URL (Chrome, Edge) or Copy Value, then Copy URL "
+            "(Firefox). ClipClaw picks it up from the clipboard by itself.\n"
+            "The code only works for about 30 seconds, so be quick. If it runs out, press Open Pixiv "
+            "sign-in and start again."
+        )
+        ttk.Label(frame, text=manual, wraplength=wrap, justify="left", foreground="#444").grid(
+            row=3, column=0, sticky="w", pady=(12, 0)
+        )
+        paste_row = ttk.Frame(frame)
+        paste_row.grid(row=4, column=0, sticky="ew", pady=(8, 0))
+        paste_row.columnconfigure(1, weight=1)
+        ttk.Label(paste_row, text="Or paste it here:").grid(row=0, column=0, sticky="w")
+        code_var = tk.StringVar()
+        ttk.Entry(paste_row, textvariable=code_var).grid(row=0, column=1, sticky="ew", padx=(8, 0))
+        finish_btn = ttk.Button(paste_row, text="Finish")
+        finish_btn.grid(row=0, column=2, padx=(8, 0))
+
+        status = ttk.Label(frame, wraplength=wrap)
+        status.grid(row=5, column=0, sticky="w", pady=(10, 0))
+        buttons = ttk.Frame(frame)
+        buttons.grid(row=6, column=0, sticky="e", pady=(10, 0))
+        sign_out_btn = ttk.Button(buttons, text="Sign out")
+        ttk.Button(buttons, text="Close", command=lambda: close()).pack(side="right")
+
+        def say(text: str, colour: str = GREY) -> None:
+            if dlg.winfo_exists():
+                status.configure(text=text, foreground=colour)
+
+        def show_signed_in() -> None:
+            name = pixiv.signed_in()
+            if name is None:
+                sign_out_btn.pack_forget()
+                say("Not signed in yet.")
+            else:
+                sign_out_btn.pack(side="right", padx=(0, 8))
+                say(f"Signed in{' as ' + name if name else ''}. Pixiv links will work now.", GREEN)
+
+        def open_page() -> None:
+            url, state["verifier"] = pixiv.login_url()
+            webbrowser.open(url)
+            say("Waiting for you to sign in in your browser...")
+
+        def finish(code: Optional[str]) -> None:
+            if state["busy"]:
+                return
+            if not code:
+                say("That doesn't look like a sign-in code. Copy the whole callback?state= address.", RED)
+                return
+            verifier = state["verifier"]
+            if not verifier:
+                say("Press Open Pixiv sign-in first. The code only works with the page ClipClaw opens.", RED)
+                return
+            state["busy"] = True
+            say("Signing in...")
+
+            def work() -> None:
+                try:
+                    token, name = pixiv.exchange(code, verifier)
+                    pixiv.save(token, name)
+                    error = None
+                except pixiv.SignInError as exc:
+                    error = str(exc)
+                except OSError as exc:
+                    error = f"Couldn't save the sign-in: {exc}"
+                self.events.put(("call", done, error))
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def done(error: Optional[str]) -> None:
+            state["busy"] = False
+            self._show_pixiv_state()
+            if error:
+                say(error, RED)
+                return
+            # A code works once: a fresh page is needed to sign in again.
+            state["verifier"] = None
+            name = pixiv.signed_in()
+            self._log(f"Signed in to Pixiv{' as ' + name if name else ''}.")
+            show_signed_in()
+
+        def sign_out() -> None:
+            pixiv.sign_out()
+            self._show_pixiv_state()
+            self._log("Signed out of Pixiv.")
+            show_signed_in()
+
+        def watch() -> None:
+            """Every half second: did the browser hand over a code, or is
+            one on the clipboard?"""
+            if not dlg.winfo_exists():
+                return
+            code = pixiv.take_callback() if auto else None
+            if code is None and state["verifier"] and not state["busy"]:
+                try:
+                    clip = self.root.clipboard_get()
+                except tk.TclError:
+                    clip = None
+                if clip and clip != state["clip"]:
+                    state["clip"] = clip
+                    if "code=" in clip:
+                        code = pixiv.parse_code(clip)
+                        if code:
+                            code_var.set(clip.strip())
+            if code:
+                finish(code)
+            dlg.after(500, watch)
+
+        def close() -> None:
+            pixiv.unregister_handler()
+            self.pixiv_dlg = None
+            dlg.destroy()
+
+        open_btn.configure(command=open_page)
+        finish_btn.configure(command=lambda: finish(pixiv.parse_code(code_var.get())))
+        sign_out_btn.configure(command=sign_out)
+        dlg.protocol("WM_DELETE_WINDOW", close)
+        dlg.bind("<Escape>", lambda e: close())
+        show_signed_in()
+        dlg.after(500, watch)
+
     # ----------------------------------------------------- ClipClaw update
 
     def check_all_updates(self, manual: bool = True) -> None:
@@ -1689,6 +1884,9 @@ class App:
         elif kind == "feedback_done":
             _, callback, error = event
             callback(error)
+        elif kind == "call":
+            # A worker thread's result, handed back to the main thread.
+            event[1](*event[2:])
         elif kind == "download_done":
             _, done, failed, stopped = event
             # Free the buttons first, so nothing below can leave them stuck.
@@ -1714,6 +1912,7 @@ class App:
                 self.root.update_idletasks()
                 self.worker.join(timeout=10)
         self._save_settings()
+        pixiv.unregister_handler()
         self.root.destroy()
 
 
@@ -1742,6 +1941,9 @@ def _and(names: List[str]) -> str:
 
 
 def main() -> None:
+    if pixiv.CALLBACK_ARG in sys.argv:
+        # The browser handing over a Pixiv sign-in (see pixiv.py).
+        raise SystemExit(pixiv.handle_callback(sys.argv))
     if sys.platform.startswith("win"):
         try:
             from ctypes import windll
