@@ -191,3 +191,45 @@ def test_update_button_passes_the_offered_release(tmp_path, monkeypatch):
     selfupdate.launch_windows_installer("0.2.11", "https://evil.example/clipclaw-0.2.11-py3-none-any.whl")
     assert "CLIPCLAW_OFFERED_VERSION" not in envs[1]
     assert "CLIPCLAW_OFFERED_WHEEL" not in envs[1]
+
+
+def test_update_button_drops_a_leftover_clipclaw_package(tmp_path, monkeypatch):
+    """Older installers set CLIPCLAW_PACKAGE to the wheel they installed and
+    then started ClipClaw from the same window, so the app inherited it. The
+    next Update passed it back, and the installer reinstalled that version."""
+    envs = []
+    monkeypatch.setattr(selfupdate, "installer_path", lambda: tmp_path / "src.bat")
+    (tmp_path / "src.bat").write_text("@echo off\r\n")
+    monkeypatch.setattr(selfupdate.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr(selfupdate, "base_python", lambda: None)
+    monkeypatch.setattr(selfupdate.subprocess, "Popen", lambda cmd, env, **kw: envs.append(env))
+    monkeypatch.setattr(selfupdate.paths, "windows_tool", lambda name: name)
+    for name in selfupdate.INSTALLER_ONLY_VARS:
+        monkeypatch.setenv(name, "leftover")
+    monkeypatch.setenv("CLIPCLAW_PACKAGE", "clipclaw @ " + wheel("0.2.13")["url"])
+    url = wheel("0.2.14")["url"]
+    selfupdate.launch_windows_installer("0.2.14", url)
+    for name in selfupdate.INSTALLER_ONLY_VARS:
+        assert name not in envs[0]
+    assert envs[0]["CLIPCLAW_OFFERED_VERSION"] == "0.2.14"
+    assert envs[0]["CLIPCLAW_OFFERED_WHEEL"] == url
+
+
+def test_installer_clears_its_settings_before_starting_clipclaw():
+    """ClipClaw started from the installer window inherits its environment,
+    so the installer's own settings must be cleared first."""
+    text = BAT.read_text(encoding="utf-8").replace("\r\n", "\n")
+    head = text.rpartition(MARKER)[0]
+    start = head.index('start "" clipclaw')
+    clear = head.rindex("do set \"%%v=\"", 0, start)
+    cleared = head[head.rindex("for %%v in (", 0, clear):clear]
+    for name in ("CLIPCLAW_PACKAGE", "CLIPCLAW_UPDATE", "CLIPCLAW_PY",
+                 "CLIPCLAW_OFFERED_VERSION", "CLIPCLAW_OFFERED_WHEEL"):
+        assert name in cleared
+    # Nothing between the clearing and the start sets them again.
+    assert "set \"CLIPCLAW" not in head[clear:start]
+
+
+def test_installer_says_when_clipclaw_package_overrides_the_lookup():
+    text = BAT.read_text(encoding="utf-8")
+    assert "CLIPCLAW_PACKAGE is set, so installing exactly" in text

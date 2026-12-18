@@ -117,6 +117,20 @@ def installer_path() -> Path:
     return Path(__file__).with_name("assets") / "install-clipclaw.bat"
 
 
+# Settings meant for someone running install-clipclaw.bat by hand or in CI.
+# The installer used to start ClipClaw from its own window, so the app
+# could inherit them, and an older installer set CLIPCLAW_PACKAGE itself.
+# A leftover CLIPCLAW_PACKAGE made every Update reinstall the same old
+# version, so the Update button never passes these on.
+INSTALLER_ONLY_VARS = (
+    "CLIPCLAW_PACKAGE",
+    "CLIPCLAW_TEST_PYPI_JSON",
+    "CLIPCLAW_TEST_NO_PYTHON",
+    "CLIPCLAW_NONINTERACTIVE",
+    "CLIPCLAW_DESKTOP_SHORTCUT",
+)
+
+
 def launch_windows_installer(version: str = "", wheel: str = "") -> None:
     """Copy the installer out of the package (pipx is about to replace the
     package folder) and start it in a new console window.
@@ -131,6 +145,8 @@ def launch_windows_installer(version: str = "", wheel: str = "") -> None:
     dst = Path(tempfile.gettempdir()) / "install-clipclaw.bat"
     shutil.copyfile(src, dst)
     env = os.environ.copy()
+    for name in INSTALLER_ONLY_VARS:
+        env.pop(name, None)
     env["CLIPCLAW_UPDATE"] = "1"
     py = base_python()
     if py:

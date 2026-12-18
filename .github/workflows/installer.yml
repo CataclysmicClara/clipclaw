@@ -51,6 +51,23 @@ jobs:
           if ($code -ne 0) { throw "install failed ($code)" }
           if ($out -notmatch "Installing the version ClipClaw offered: $([regex]::Escape($d.info.version))") { throw "did not use the offered release" }
           if ($out -notmatch "ClipClaw $([regex]::Escape($d.info.version)) is installed") { throw "wrong version installed" }
+      - name: Update button run installs the offered release
+        # The update path with the PyPI lookup, as a real Update runs it.
+        # The other update steps set CLIPCLAW_PACKAGE and skip the lookup.
+        shell: pwsh
+        env:
+          CLIPCLAW_UPDATE: "1"
+        run: |
+          $d = Invoke-RestMethod https://pypi.org/pypi/clipclaw/json
+          $env:CLIPCLAW_OFFERED_VERSION = $d.info.version
+          $env:CLIPCLAW_OFFERED_WHEEL = ($d.urls | Where-Object { $_.packagetype -eq 'bdist_wheel' } | Select-Object -First 1).url
+          $out = cmd /c "install-clipclaw.bat" 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Write-Host $out
+          if ($code -ne 0) { throw "update run failed ($code)" }
+          if ($out -notmatch "=== Updating ClipClaw ===") { throw "did not take the quick update path" }
+          if ($out -notmatch "Installing the version ClipClaw offered: $([regex]::Escape($d.info.version))") { throw "did not use the offered release" }
+          if ($out -notmatch "ClipClaw $([regex]::Escape($d.info.version)) is installed") { throw "wrong version installed" }
       - name: PyPI's release list can't be reached
         shell: pwsh
         env:
@@ -85,6 +102,7 @@ jobs:
           if ($code -ne 0) { throw "update run failed ($code)" }
           if ($out -notmatch "=== Updating ClipClaw ===") { throw "did not take the quick update path" }
           if ($out -match "Step \d of 6") { throw "ran install steps the update doesn't need" }
+          if ($out -notmatch "CLIPCLAW_PACKAGE is set, so installing exactly") { throw "did not say CLIPCLAW_PACKAGE was used" }
       - name: Update from an older ClipClaw that doesn't pass CLIPCLAW_PY
         shell: pwsh
         env:
