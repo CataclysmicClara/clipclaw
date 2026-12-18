@@ -21,7 +21,7 @@ def start(tmp_path, monkeypatch):
             calls.append("clipclaw")
             return app_status
 
-        def update_all(log=print, progress=None):
+        def update_all(log=print, progress=None, extras_enabled=True):
             calls.append("tools")
             return tools.UpdateResult()
 

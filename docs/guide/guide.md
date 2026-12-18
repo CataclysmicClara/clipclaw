@@ -7,14 +7,14 @@ To refresh the pictures, run: python scripts/screenshots.py
 
 # ClipClaw user guide
 
-ClipClaw downloads videos from YouTube and the other sites yt-dlp supports. You paste links, pick a folder and press Download. This guide explains every button and option. Press **Guide** at the top right of the window to open it inside ClipClaw at any time. It works offline, and the list on the left jumps to any section.
+ClipClaw downloads videos from YouTube and the other sites yt-dlp supports. For picture galleries, Instagram and a few Chinese video sites it hands the link to gallery-dl, Instaloader or you-get instead, and the links box shows which one each link goes to. You paste links, pick a folder and press Download. This guide explains every button and option. Press **Guide** at the top right of the window to open it inside ClipClaw at any time. It works offline, and the list on the left jumps to any section.
 
 ## Downloading step by step
 
 Here's a full download from start to finish, using the default settings.
 
 1. **Copy a video link** from your browser's address bar, for example `https://www.youtube.com/watch?v=...`.
-2. **Press Paste** next to the Video links box. ClipClaw adds whatever is on your clipboard on a new line. You can also type or paste straight into the box. Put each link on its own line to download several in one go.
+2. **Press Paste** next to the Video links box. ClipClaw adds whatever is on your clipboard on a new line. You can also type or paste straight into the box. Put each link on its own line to download several in one go. The grey name beside each link is the tool that will download it (see [Which tool gets each link](#which-tool-gets-each-link)).
 3. **Check the Save to folder.** It starts as your Downloads folder (or your home folder if you don't have one). Press **Browse...** to pick another folder. ClipClaw remembers your choice.
 4. **Choose your options.** The defaults give you a 1080p MP4 at 50 frames per second that plays almost anywhere. The next section explains every option.
 5. **Press Download.** The status line under the buttons shows what's happening, and the log box below it describes each step in plain words.
@@ -37,6 +37,9 @@ Each file is named after the video's title, followed by the site's video ID in s
 | Live stream in blocks | `My stream 2026-12-16 21_04 [abc123] 001.mp4`, `... 002.mp4` and so on (`.ts` with Save the blocks as MP4 unticked) |
 | Live stream in blocks, joined when it ends | The blocks, plus `My stream 2026-12-16 21_04 [abc123].mp4` |
 | A block that isn't finished yet | `My stream 2026-12-16 21_04 [abc123] 003.part.ts` |
+| A gallery saved by gallery-dl | A folder for the site and one for the gallery, for example `pixiv/112233445 someone/112233445_p0.jpg` |
+| An Instagram post saved by Instaloader | `Instagram/someone/2026-12-16_21-04-00_UTC_C1a2b3c4d5e.jpg` |
+| A video saved by you-get | `My video.mp4` |
 
 While a download runs, ClipClaw works in a hidden folder named `.clipclaw-...` inside your Save to folder. It deletes that folder when it's done, or when you cancel or close the app. A live stream is the exception: it's recorded straight into the Save to folder, so you never lose it (see Live stream below).
 
@@ -201,6 +204,38 @@ Off by default. With it off, a link like `watch?v=...&list=...` gets only that o
 
 Turn it on and ClipClaw first asks for the list of videos in each playlist or channel link, then downloads them one at a time. The status line shows your place, like `[3/12]`. Each video can fail, be cancelled or be retried on its own. Reading the list adds a few seconds per link, so leave this off when you're only downloading single videos.
 
+### Use gallery-dl, you-get and Instaloader when they suit a link better
+
+On by default. yt-dlp is built for video, so ClipClaw sends some links to a tool that suits them better. Untick it and every link goes to yt-dlp, and ClipClaw stops checking those three tools for updates. Tick it again and ClipClaw installs them straight away if they aren't there yet.
+
+### Which tool gets each link
+
+The grey name beside each link in the Video links box is the tool that will download it. A second name after a slash is the tool that takes over if the first one fails. For example, `yt-dlp/gallery-dl` next to an X post means yt-dlp tries first, and if the post only has pictures, gallery-dl saves them.
+
+![Three links with the tool for each one beside it](screenshots/link-tools.png)
+
+| Link | Beside it | Why |
+|---|---|---|
+| Pixiv, DeviantArt, ArtStation, Danbooru, Gelbooru, Safebooru, e621, Wallhaven, Behance, imgbox | gallery-dl/yt-dlp | These are picture sites. yt-dlp has no way to save the pictures. |
+| Imgur albums (`imgur.com/a/...`, `imgur.com/gallery/...`), Reddit galleries (`reddit.com/gallery/...`), and direct links to a picture on `i.imgur.com` or `i.redd.it` | gallery-dl/yt-dlp | The same: they're pictures. |
+| X (Twitter), Reddit posts, Tumblr, Flickr, single Imgur posts, Pinterest, Bluesky | yt-dlp/gallery-dl | yt-dlp saves the video when there is one. gallery-dl takes over for posts with only pictures. |
+| Instagram profiles (`instagram.com/name/`), posts (`instagram.com/p/...`) and stories | Instaloader/yt-dlp | Instaloader saves every picture and video of a post or profile. yt-dlp only saves videos, and its profile support is broken. |
+| Instagram reels (`instagram.com/reel/...`) | yt-dlp/Instaloader | A reel is one video, which yt-dlp does well. |
+| Youku, iQiyi, Mango TV, Tencent Video, Sohu, LeTV | you-get/yt-dlp | yt-dlp's support for these sites often breaks when they change their players. |
+| Bilibili, AcFun, Douyin, Ixigua, Weibo, Kuaishou | yt-dlp/you-get | yt-dlp handles these well, so it goes first. |
+| Anything else | yt-dlp | If yt-dlp says it doesn't support the link at all ("Unsupported URL"), gallery-dl gets a try, since it knows hundreds of other sites. |
+
+With **Live stream** ticked, every link goes to yt-dlp. The log says when one tool hands a link to the next, for example "yt-dlp couldn't download this link, so trying gallery-dl."
+
+### What the other options do with them
+
+- **Convert to 1080p50** and **Audio only** work as usual on every video the other tools save. With **Audio only**, pictures are left out and the log says how many.
+- **Use cookies from** goes to gallery-dl and Instaloader too. Instagram usually needs it: sign in to Instagram in your browser first. you-get doesn't use cookies.
+- **Download whole playlists and channels** makes you-get download a playlist. gallery-dl and Instaloader always save a whole gallery or profile, because that's what the link is.
+- **Audio language**, **Burn in subtitles** and **Only part of the video** only work with yt-dlp. With one of them on, the log says the other tool saves the whole thing as it comes.
+
+Pictures and videos go into folders inside your Save to folder, so a gallery stays together: gallery-dl makes a folder for the site and one for the gallery, and Instaloader saves into `Instagram` and a folder for each account. Run the same link again and both skip the files you already have.
+
 ### Use cookies from
 
 Some videos only play when you're signed in: age-restricted YouTube videos, members-only videos and paywalled news videos. To get them:
@@ -209,7 +244,7 @@ Some videos only play when you're signed in: age-restricted YouTube videos, memb
 2. Tick **Use cookies from** and pick that browser from the list.
 3. Download as normal. yt-dlp reads your sign-in cookies from the browser.
 
-The list has Firefox, Chrome, Edge, Brave, Opera, Vivaldi and Chromium, plus Safari on a Mac. Firefox works best on every system. On Windows, Chrome, Edge and other Chromium browsers lock and encrypt their cookies in a way yt-dlp often can't read. If the log mentions the cookie database or decryption, switch to Firefox for that site.
+The list has Firefox, Chrome, Edge, Brave, Opera, Vivaldi and Chromium, plus Safari on a Mac. Firefox works best on every system. gallery-dl and Instaloader read the same browser (see [What the other options do with them](#what-the-other-options-do-with-them)). On Windows, Chrome, Edge and other Chromium browsers lock and encrypt their cookies in a way yt-dlp often can't read. If the log mentions the cookie database or decryption, switch to Firefox for that site.
 
 The cookies stay on your computer and only go to the video site. ClipClaw never stores or sends them anywhere else. The box is unticked every time you open the app.
 
@@ -342,7 +377,7 @@ On Linux, if you see `No module named tkinter`, install the window toolkit first
 
 ### The first launch
 
-The first time you open ClipClaw it downloads about 150 MB of helper tools: yt-dlp, ffmpeg, ffprobe and deno. Give it a minute. The Download button stays grey until they're in place, and the status line shows each download, for example "Downloading ffmpeg: 42.2 of 98.3 MB".
+The first time you open ClipClaw it downloads about 150 MB of helper tools: yt-dlp, ffmpeg, ffprobe and deno, then about 25 MB more for gallery-dl, you-get and Instaloader. Give it a minute or two. The Download button stays grey until they're in place, and the status line shows each download, for example "Downloading ffmpeg: 42.2 of 98.3 MB".
 
 ![First launch: the tools are downloading and the Download button is grey](screenshots/first-launch.png)
 
@@ -358,9 +393,11 @@ The tools go in your user folder, so they never touch the rest of the system:
 | macOS | `~/Library/Application Support/clipclaw/bin` |
 | Linux | `~/.local/share/clipclaw/bin` |
 
+gallery-dl, you-get and Instaloader go next to it, in a folder called `pylib` instead of `bin`.
+
 ## Keeping tools up to date
 
-Every time you open ClipClaw, it first checks for a new version of itself, then checks its four helper tools and installs any tool update on its own. You don't have to do anything unless a new ClipClaw is out (see [Updating ClipClaw itself](#updating-clipclaw-itself)).
+Every time you open ClipClaw, it first checks for a new version of itself, then checks its seven helper tools and installs any tool update on its own. You don't have to do anything unless a new ClipClaw is out (see [Updating ClipClaw itself](#updating-clipclaw-itself)).
 
 ### Show tools and versions
 
@@ -395,16 +432,18 @@ Each line in the Tools box shows the installed version and a short status in bra
 | Checking... | Grey | The check is still running. |
 | Up to date | Green | You have the newest version. |
 | Installed or Updated | Green | ClipClaw just downloaded a new copy. |
+| Off: tick Use gallery-dl, you-get and Instaloader | Grey | You turned those three tools off, so ClipClaw doesn't check them. While they're off, they never raise a flag. |
 | Using the system copy | Amber | There's no official build for your computer, so ClipClaw uses the copy it found on your PATH. |
 | An error message | Amber | The update failed, often because you're offline. ClipClaw keeps using the copy it already has. |
 | No build for ... Install it yourself. | Red | There's no official build and no copy on your PATH. Install that tool yourself. |
-| Any other red message | Red | The tool couldn't be downloaded and there's no copy to fall back on. |
+| Any other red message | Red | The tool couldn't be downloaded and there's no copy to fall back on. A long message wraps onto more lines. |
+| pip isn't installed for the Python ClipClaw runs on | Red | gallery-dl, you-get and Instaloader are installed with pip, which your Python doesn't have. yt-dlp still gets every link. Install pip, or untick **Use gallery-dl, you-get and Instaloader when they suit a link better** to clear the flag. |
 
 The ClipClaw line works the same way. It can also say "0.2.6 available" in amber when a newer ClipClaw is out, or "Couldn't check. Are you offline?" if it couldn't reach PyPI.
 
 ### Check for updates
 
-Press **Check for updates** at the top right of the window, next to **Guide**, to run the whole check again without restarting. It checks ClipClaw first, then the four tools, the same way it does when it opens. The button is greyed out while a download or another check is running.
+Press **Check for updates** at the top right of the window, next to **Guide**, to run the whole check again without restarting. It checks ClipClaw first, then the seven tools, the same way it does when it opens. The button is greyed out while a download or another check is running.
 
 If you press it and ClipClaw is already the newest version, the log says so, for example "ClipClaw 0.2.5 is the newest version."
 
@@ -425,6 +464,8 @@ You can also update by hand. On Windows, run `install-clipclaw.bat` again. On ma
 
 Every tool comes from its official release page over HTTPS and is checked against its published SHA-256 checksum before it's installed. For yt-dlp, ClipClaw also checks the digital signature on the checksum file against yt-dlp's signing key, which is built into the app. A download that fails any check isn't installed, and the copy you already have keeps working.
 
+gallery-dl, you-get and Instaloader are Python programs that are only published on PyPI, the Python package index. ClipClaw asks PyPI for their newest versions, and only when one is newer does it install all three again with pip, from PyPI and nowhere else. pip checks every file against the SHA-256 checksum PyPI publishes for it, and installs only ready-made packages, so nothing is built or run while installing. The new copies go into a fresh folder that replaces the old one only once pip has finished, so a failed update never breaks the copies you have.
+
 ## Troubleshooting and common questions
 
 **The Download button stays grey.** ClipClaw hasn't found yt-dlp, ffmpeg or ffprobe yet, and a red flag next to **Show tools and versions** names the missing one. The status line says "yt-dlp, ffmpeg or ffprobe is missing. Check your connection and try again." Connect to the internet and press **Check for updates**.
@@ -438,6 +479,12 @@ Every tool comes from its official release page over HTTPS and is checked agains
 **My video came out without subtitles.** The video doesn't have subtitles in the language you picked. Press **Find this video's languages** to see what it has, and make sure **Use auto-generated captions if needed** is ticked.
 
 **The audio is in the wrong language.** The video may not have a track in the language you picked, so ClipClaw kept the original. The log says so. Press **Find this video's languages** to see which tracks it has.
+
+**Instagram says I need to log in, or Instaloader fails with "Login required".** Instagram shows very little to visitors who aren't signed in. Sign in to Instagram in Firefox, then tick **Use cookies from** and choose Firefox.
+
+**Pixiv or another site only gave me a few pictures, or none.** Some sites only show everything to signed-in visitors. Sign in in your browser and tick **Use cookies from**. Pixiv is the exception: gallery-dl needs a Pixiv token for it, which you set up once by running `gallery-dl oauth:pixiv` in a terminal. ClipClaw doesn't do that step for you.
+
+**A link went to the wrong tool.** Untick **Use gallery-dl, you-get and Instaloader when they suit a link better** in the advanced options, and every link goes to yt-dlp.
 
 **I pasted a playlist link but only got one video.** Open the advanced options and tick **Download whole playlists and channels**.
 
@@ -459,7 +506,7 @@ Every tool comes from its official release page over HTTPS and is checked agains
 
 **My live recording is a .ts file.** That's how ClipClaw records every live stream, so a recording cut short still plays. VLC and most players open it. To get an MP4, tick **Convert with ffmpeg when it ends** before you start, or press **Convert leftover recordings** afterwards.
 
-**Which sites work?** Every site yt-dlp supports. ClipClaw also adds support for News Corp Australia sites such as news.com.au, the Herald Sun, The Daily Telegraph and NT News. Paywalled videos still need a subscription and **Use cookies from**.
+**Which sites work?** Every site yt-dlp supports, plus the picture and gallery sites gallery-dl supports and Instagram through Instaloader (see [Which tool gets each link](#which-tool-gets-each-link)). ClipClaw also adds support for News Corp Australia sites such as news.com.au, the Herald Sun, The Daily Telegraph and NT News. Paywalled videos still need a subscription and **Use cookies from**.
 
 **Where are my settings stored?** In a file called `settings.json`:
 

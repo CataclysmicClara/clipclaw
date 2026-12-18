@@ -39,9 +39,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-from . import __version__, paths, pgpverify
+from . import __version__, extras, paths, pgpverify
 
 TOOLS = ("yt-dlp", "ffmpeg", "ffprobe", "deno")
+# gallery-dl, you-get and Instaloader come from PyPI instead (see extras.py).
+SHOWN_TOOLS = TOOLS + extras.EXTRA_TOOLS
 
 USER_AGENT = f"clipclaw/{__version__} (+https://pypi.org/project/clipclaw/)"
 TIMEOUT = 30
@@ -190,7 +192,7 @@ class ToolStatus:
     name: str
     path: Optional[Path] = None
     version: str = ""
-    state: str = "missing"  # "ok", "updated", "missing", "error", "system"
+    state: str = "missing"  # "ok", "updated", "missing", "error", "system", "off"
     message: str = ""
 
 
@@ -510,8 +512,13 @@ def find_tool(tool: str) -> Optional[Path]:
 # --------------------------------------------------------------------------
 
 
-def update_all(log: Log = print, progress: Optional[Progress] = None) -> UpdateResult:
-    """Check every tool and install or update the ones that are out of date."""
+def update_all(
+    log: Log = print, progress: Optional[Progress] = None, extras_enabled: bool = True
+) -> UpdateResult:
+    """Check every tool and install or update the ones that are out of date.
+
+    extras_enabled: also gallery-dl, you-get and Instaloader. Off, they're
+    left as they are and reported as "off"."""
     sysname, cpu = paths.system(), paths.arch()
     bindir = paths.bin_dir()
     bindir.mkdir(parents=True, exist_ok=True)
@@ -578,6 +585,7 @@ def update_all(log: Log = print, progress: Optional[Progress] = None) -> UpdateR
             result.tools[tool] = ToolStatus(
                 tool, None, "", "missing", f"No build for {sysname}/{cpu}. Install it yourself."
             )
+    result.tools.update(extras.update(log, extras_enabled))
     return result
 
 

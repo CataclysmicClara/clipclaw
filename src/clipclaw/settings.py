@@ -60,6 +60,9 @@ class Settings:
     # Once the blocks are finished (and converted), copy them into one
     # more file as well, without re-encoding. The blocks are kept.
     live_join: bool = False
+    # Send links to gallery-dl, you-get or Instaloader when they suit the
+    # link better than yt-dlp (see router.py).
+    other_downloaders: bool = True
     # Advanced options open or closed in the window.
     show_advanced: bool = False
     # The list of tools and their versions open or closed.

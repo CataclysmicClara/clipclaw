@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "clipclaw"
 dynamic = ["version"]
-description = "A small cross-platform GUI for yt-dlp that keeps yt-dlp, ffmpeg, ffprobe and deno up to date"
+description = "A small cross-platform GUI for yt-dlp that keeps yt-dlp, ffmpeg, ffprobe, deno, gallery-dl, you-get and Instaloader up to date"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

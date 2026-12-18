@@ -83,7 +83,16 @@ VERSIONS = {
     "ffmpeg": "N-129999-g28c10b376f-20261215",
     "ffprobe": "N-129999-g28c10b376f-20261215",
     "deno": "2.9.9",
+    "gallery-dl": "1.32.22",
+    "you-get": "0.4.1743",
+    "Instaloader": "4.16.1",
 }
+# Links of each kind, for the picture of the tool names beside the links.
+MIXED_URLS = [
+    "https://www.instagram.com/p/C1a2b3c4d5e/",
+    "https://www.pixiv.net/en/artworks/112233445",
+    "https://x.com/someone/status/1860000000000000000",
+]
 
 
 class Shots:
@@ -102,7 +111,10 @@ class Shots:
         gui.__version__ = self.version
         selfupdate.__version__ = self.version
         bindir = Path("/home/you/.local/share/clipclaw/bin")
-        self.fake_tools = Tools(bindir / "yt-dlp", bindir / "ffmpeg", bindir / "ffprobe", bindir / "deno")
+        self.pylib = bindir.parent / "pylib"
+        self.fake_tools = Tools(bindir / "yt-dlp", bindir / "ffmpeg", bindir / "ffprobe", bindir / "deno",
+                                {name: self.pylib for name in tools.extras.EXTRA_TOOLS})
+        gui.extras.available = lambda: dict(self.fake_tools.extras)
         gui.find_tools = lambda: self.fake_tools if self.tools_ready else None
         tools.update_all = self._update_all
         selfupdate.status = lambda: self.app_status
@@ -113,7 +125,7 @@ class Shots:
 
     # The stand-ins for the network.
 
-    def _update_all(self, log=print, progress=None):
+    def _update_all(self, log=print, progress=None, extras_enabled=True):
         for name in ("yt-dlp", "deno", "ffmpeg"):
             log(f"Checking {name}...")
         if self.hold_tool_check:
@@ -123,7 +135,10 @@ class Shots:
         result = self.tools_mod.UpdateResult()
         for name, version in VERSIONS.items():
             state, message = self.tool_states.get(name, ("ok", "Up to date"))
-            path = getattr(self.fake_tools, "ytdlp" if name == "yt-dlp" else name)
+            if name in self.fake_tools.extras:
+                path = self.pylib
+            else:
+                path = getattr(self.fake_tools, "ytdlp" if name == "yt-dlp" else name)
             if state == "missing":
                 result.tools[name] = self.tools_mod.ToolStatus(name, None, "", "error", "Download failed: no connection")
             else:
@@ -208,6 +223,11 @@ class Shots:
     def shot_tools_open(self, name):
         self.root, app = self.window(show_tools=True)
         self.links(app, [URL])
+        self.save(name, self.root)
+
+    def shot_link_tools(self, name):
+        self.root, app = self.window()
+        self.links(app, MIXED_URLS)
         self.save(name, self.root)
 
     def shot_tools_flag(self, name):

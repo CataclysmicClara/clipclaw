@@ -17,10 +17,12 @@ from typing import Dict, List, Optional, Tuple
 
 from . import (
     __version__,
+    extras,
     feedback,
     friendly,
     guide,
     paths,
+    router,
     selfupdate,
     settings as settings_mod,
     subtitles,
@@ -48,6 +50,8 @@ from .settings import (
 )
 
 POLL_MS = 80
+# Characters next to each link for the tool it goes to, "Instaloader/yt-dlp".
+ROUTE_CHARS = 18
 
 ORIGINAL_AUDIO = "Original language"
 # The two buttons that open and close a section, and the text they show.
@@ -141,6 +145,9 @@ class App:
         self.tool_result: Optional[tools_mod.UpdateResult] = None
         self.tool_check_failed = False
         self.app_newer: Optional[str] = None
+        # gallery-dl, you-get and Instaloader as installed, for the tool
+        # names next to the links.
+        self.extras_installed = set(extras.available())
 
         root.title(f"ClipClaw {__version__}")
         self._set_icon()
@@ -192,15 +199,18 @@ class App:
         tools_box = ttk.LabelFrame(main, text="Tools", padding=8)
         tools_box.grid(row=1, column=0, sticky="ew", **pad)
         tools_box.columnconfigure(1, weight=1)
-        ttk.Label(tools_box, text="ClipClaw", width=9).grid(row=0, column=0, sticky="w")
-        self.app_label = ttk.Label(tools_box, text=f"{__version__}  (Checking...)", foreground=GREY)
+        ttk.Label(tools_box, text="ClipClaw", width=11).grid(row=0, column=0, sticky="w")
+        self.app_label = ttk.Label(tools_box, text=f"{__version__}  (Checking...)", foreground=GREY, wraplength=1)
         self.app_label.grid(row=0, column=1, sticky="w")
         self.tool_labels = {}
-        for i, name in enumerate(tools_mod.TOOLS, 1):
-            ttk.Label(tools_box, text=name, width=9).grid(row=i, column=0, sticky="w")
-            lbl = ttk.Label(tools_box, text="Checking...", foreground=GREY)
+        for i, name in enumerate(tools_mod.SHOWN_TOOLS, 1):
+            ttk.Label(tools_box, text=name, width=11).grid(row=i, column=0, sticky="w")
+            # Wraps to the width the box already has (see _wrap_tool_labels),
+            # so a long error never widens the window.
+            lbl = ttk.Label(tools_box, text="Checking...", foreground=GREY, wraplength=1)
             lbl.grid(row=i, column=1, sticky="w")
             self.tool_labels[name] = lbl
+        tools_box.bind("<Configure>", lambda e: self._wrap_tool_labels(), add="+")
         self.tools_box = tools_box
         self.main = main
         self.tools_shown = True
@@ -210,9 +220,19 @@ class App:
         url_box = ttk.LabelFrame(main, text="Video links (one per line)", padding=8)
         url_box.grid(row=2, column=0, sticky="ew", **pad)
         url_box.columnconfigure(0, weight=1)
-        self.url_text = tk.Text(url_box, height=3, wrap="none", undo=True)
+        # The links box and, beside it, which tool each link goes to. The
+        # two share the 80 characters the links box used to have on its
+        # own, so the window is no wider.
+        self.url_text = tk.Text(url_box, height=3, width=80 - ROUTE_CHARS - 1, wrap="none", undo=True)
         self.url_text.grid(row=0, column=0, sticky="ew")
-        ttk.Button(url_box, text="Paste", command=self._paste).grid(row=0, column=1, sticky="n", padx=(6, 0))
+        self.route_text = tk.Text(
+            url_box, height=3, width=ROUTE_CHARS, wrap="none", foreground=GREY, background=url_box_bg(self.root),
+            borderwidth=0, highlightthickness=0, takefocus=0, cursor="arrow", state="disabled",
+        )
+        self.route_text.grid(row=0, column=1, sticky="ns", padx=(4, 0))
+        self.url_text.configure(yscrollcommand=lambda first, last: self.route_text.yview_moveto(first))
+        self.url_text.bind("<<Modified>>", self._on_links_changed, add="+")
+        ttk.Button(url_box, text="Paste", command=self._paste).grid(row=0, column=2, sticky="n", padx=(6, 0))
 
         # Output folder
         out_box = ttk.LabelFrame(main, text="Save to", padding=8)
@@ -447,13 +467,23 @@ class App:
             command=self._on_option_change,
         ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
+        # Send links to the downloader that suits them (see router.py).
+        self.other_var = tk.BooleanVar(value=self.settings.other_downloaders)
+        self.other_cb = ttk.Checkbutton(
+            adv,
+            text="Use gallery-dl, you-get and Instaloader when they suit a link better",
+            variable=self.other_var,
+            command=self._on_other_change,
+        )
+        self.other_cb.grid(row=3, column=0, columnspan=3, sticky="w", pady=(6, 0))
+
         # Off every time the app opens, like "Only part of the video". The
         # browser picked last time is remembered.
         self.cookies_on_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(
             adv, text="Use cookies from:", variable=self.cookies_on_var,
             command=self._apply_option_states,
-        ).grid(row=3, column=0, sticky="w", pady=(6, 0))
+        ).grid(row=4, column=0, sticky="w", pady=(6, 0))
         browsers = [b for b in COOKIE_BROWSERS if b != "safari" or paths.system() == "macos"]
         self.cookie_names = {b.capitalize(): b for b in browsers}
         current = self.settings.cookies_browser
@@ -462,7 +492,7 @@ class App:
             adv, textvariable=self.cookies_var, state="readonly", width=30,
             values=list(self.cookie_names),
         )
-        self.cookies_box.grid(row=3, column=1, sticky="w", pady=(6, 0))
+        self.cookies_box.grid(row=4, column=1, sticky="w", pady=(6, 0))
         self.cookies_box.bind("<<ComboboxSelected>>", lambda e: self._on_option_change())
         ttk.Label(
             adv,
@@ -470,10 +500,10 @@ class App:
             "first. Firefox works best.",
             foreground="#666",
             wraplength=340,
-        ).grid(row=3, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
+        ).grid(row=4, column=2, sticky="w", padx=(10, 0), pady=(6, 0))
 
         section = ttk.Frame(adv)
-        section.grid(row=4, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        section.grid(row=5, column=0, columnspan=3, sticky="w", pady=(8, 0))
         # Off every time the app opens, so a clip setting from last time
         # never cuts a download short by surprise.
         self.section_var = tk.BooleanVar(value=False)
@@ -705,13 +735,16 @@ class App:
             if self.tool_check_failed:
                 red.append("Tool check failed")
             elif self.tool_result:
-                for name in tools_mod.TOOLS:
+                for name in tools_mod.SHOWN_TOOLS:
                     st = self.tool_result.tools.get(name)
+                    if st and st.state == "off":
+                        continue
                     if not st or not st.path:
                         missing.append(name)
                     elif st.state == "error":
                         stale.append(name)
-            every = len(tools_mod.TOOLS)
+            every = len([n for n in tools_mod.SHOWN_TOOLS
+                         if not (self.tool_result and getattr(self.tool_result.tools.get(n), "state", "") == "off")])
             if missing:
                 red.append("Tools missing" if len(missing) == every else f"{_and(missing)} missing")
             if stale:
@@ -874,6 +907,53 @@ class App:
         # "readonly" keeps the box a drop-down list when it's enabled.
         self.cookies_box.state(["!disabled", "readonly"] if self.cookies_on_var.get() else ["disabled"])
         self.subs_lang_box.state(["!disabled", "readonly"] if burning else ["disabled"])
+        self._show_routes()
+
+    def _on_other_change(self) -> None:
+        """Ticking it fetches gallery-dl, you-get and Instaloader if they
+        aren't there yet."""
+        self._on_option_change()
+        if self.other_var.get() and not self.busy and len(self.extras_installed) < len(extras.EXTRA_TOOLS):
+            self.update_tools()
+
+    def _on_links_changed(self, event=None) -> None:
+        self.url_text.edit_modified(False)
+        self._show_routes()
+
+    def link_routes(self) -> List[str]:
+        """What goes next to each line of the links box (see router.label)."""
+        live = self.live_var.get() if hasattr(self, "live_var") else False
+        enabled = self.other_var.get() if hasattr(self, "other_var") else True
+        shown = []
+        for line in self.url_text.get("1.0", "end-1c").split("\n"):
+            url = line.strip()
+            steps = router.chain(url, enabled, self.extras_installed, live) if url else []
+            shown.append(router.label(steps) if url else "")
+        return shown
+
+    def _show_routes(self) -> None:
+        if not hasattr(self, "route_text"):
+            return
+        text = "\n".join(self.link_routes())
+        if self.route_text.get("1.0", "end-1c") == text:
+            return
+        self.route_text.configure(state="normal")
+        self.route_text.delete("1.0", "end")
+        self.route_text.insert("1.0", text)
+        self.route_text.configure(state="disabled")
+        self.route_text.yview_moveto(self.url_text.yview()[0])
+
+    def _wrap_tool_labels(self) -> None:
+        """Wrap the tool versions and messages to the Tools box's width."""
+        box = self.tools_box
+        if not box.winfo_ismapped():
+            return
+        first = next(iter(self.tool_labels.values()))
+        width = box.winfo_width() - (first.winfo_x() if first.winfo_x() > 0 else 0) - 20
+        width = max(width, 120)
+        for lbl in [self.app_label, *self.tool_labels.values()]:
+            if _px(lbl.cget("wraplength")) != width:
+                lbl.configure(wraplength=width)
 
     def _on_option_change(self) -> None:
         self._apply_option_states()
@@ -888,6 +968,7 @@ class App:
         self.settings.audio_only = self.audio_var.get()
         self.settings.audio_format = self.audio_format_var.get()
         self.settings.playlists = self.playlists_var.get()
+        self.settings.other_downloaders = self.other_var.get()
         self.settings.cookies_browser = self.cookie_names.get(self.cookies_var.get(), "")
         self.settings.audio_lang = self.audio_choices.get(self.audio_lang_var.get(), self.settings.audio_lang)
         self.settings.burn_subs = self.burn_var.get()
@@ -1246,13 +1327,16 @@ class App:
         self.tool_result = None
         self.tool_check_failed = False
         self._update_tools_flags()
+        enabled = self.other_var.get()
 
         def work() -> None:
             def prog(label: str, done: int, total: int) -> None:
                 self.events.put(("tool_progress", label, done, total))
 
             try:
-                result = tools_mod.update_all(log=lambda m: self.events.put(("log", m)), progress=prog)
+                result = tools_mod.update_all(
+                    log=lambda m: self.events.put(("log", m)), progress=prog, extras_enabled=enabled,
+                )
                 self.events.put(("tools_done", result))
             except Exception as exc:  # defensive: never leave the UI stuck
                 self.events.put(("log", f"Tool update failed: {exc}"))
@@ -1266,6 +1350,8 @@ class App:
         finally:
             # Whatever happens above, find the tools and free the buttons.
             self.tools = find_tools()
+            self.extras_installed = set(self.tools.extras) if self.tools else set(extras.available())
+            self._show_routes()
             self.progress.stop()
             self.progress.configure(mode="determinate", value=0)
             if self.tools:
@@ -1275,7 +1361,7 @@ class App:
             self._set_busy(False)
 
     def _show_tool_labels(self, result: Optional[tools_mod.UpdateResult]) -> None:
-        colours = {"ok": GREEN, "updated": GREEN, "system": AMBER, "error": AMBER, "missing": RED}
+        colours = {"ok": GREEN, "updated": GREEN, "system": AMBER, "error": AMBER, "missing": RED, "off": GREY}
         self.tool_result = result
         self.tool_check_failed = result is None
         self._update_tools_flags()
@@ -1286,8 +1372,10 @@ class App:
                     lbl.configure(text="Unknown", foreground=RED)
                     continue
                 text = f"{st.version or 'version unknown'}  ({st.message})" if st.path else st.message
+                if st.state == "off" and st.version:
+                    text = f"{st.version}  ({st.message})"
                 # An error with no copy to fall back on means the tool is missing.
-                colour = colours.get(st.state, "#000") if st.path else RED
+                colour = colours.get(st.state, "#000") if st.path or st.state == "off" else RED
                 lbl.configure(text=text, foreground=colour)
 
     # ------------------------------------------------------------- download
@@ -1619,6 +1707,15 @@ class App:
                 self.worker.join(timeout=10)
         self._save_settings()
         self.root.destroy()
+
+
+def url_box_bg(root: tk.Misc) -> str:
+    """The background of a ttk frame, so the tool names beside the links
+    look like a label rather than a second box."""
+    try:
+        return ttk.Style(root).lookup("TFrame", "background") or root.cget("background")
+    except tk.TclError:
+        return root.cget("background")
 
 
 def _px(value) -> int:
