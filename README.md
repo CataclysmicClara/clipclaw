@@ -370,6 +370,10 @@ pytest
 python tests/smoke.py   # downloads the real tools and converts a test clip
 ```
 
+`pytest` doesn't go online. Every test that builds the window would otherwise run ClipClaw's real start-up checks: ask PyPI for a newer ClipClaw, then download the tools. `tests/conftest.py` answers the PyPI check with the version under test and turns the tool check into a no-op for every test. A test that needs another answer patches `selfupdate.fetch_latest`, `selfupdate.status` or `tools.update_all` itself, as `tests/test_update_order.py` does. Keep it that way: `__version__` in the repo is usually behind the newest release on PyPI, so a real check finds a "newer" ClipClaw and opens the update offer in the middle of a test. On the macOS Intel runner that offer left `root.update()` waiting forever.
+
+If a single test runs for 2 minutes, pytest prints every thread's stack (`faulthandler_timeout` in `pyproject.toml`), so a hang shows where it is.
+
 ### The user guide
 
 The guide in [docs/guide](docs/guide) ships inside the package and opens from the **Guide** button. When you add, rename or remove an option, update the guide in the same pull request. `tests/test_guide.py` fails if a button, tick box or choice in the window isn't named in the guide, or if a picture it points to is missing.
@@ -413,7 +417,7 @@ One-time setup: on pypi.org, go to Your account > Publishing and add a pending p
 
 ### CI
 
-`.github/workflows/ci.yml` runs the tests on Windows, macOS and Linux, plus these jobs:
+`.github/workflows/ci.yml` runs the tests on Windows, macOS (Apple Silicon and Intel) and Linux. Each test job stops after 20 minutes. A normal run takes 1 to 3, so anything longer has hung, and the 2-minute stack dump above is in the log. Without the limit GitHub waits 6 hours before it cancels. It also runs these jobs:
 
 - `build` builds the wheel and sdist, runs `twine check` and uploads them as the `dist` artifact.
 - `build-download-check` runs after `build` and downloads `dist` the same way the publish workflow does, then checks the file hashes match. Keep the download in its own job. GitHub's artifact list lags behind an upload, so a download in the same job often fails with "Artifact not found" on the first run.

@@ -51,3 +51,6 @@ packages = ["src/clipclaw"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# A test that runs this long has hung: print every thread's stack so the
+# CI log shows where.
+faulthandler_timeout = 120
