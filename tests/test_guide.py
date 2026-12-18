@@ -137,3 +137,38 @@ def test_parse_markdown():
     assert guide.inline("a **b** `c` [d](https://e)") == [
         ("a ", "", ""), ("b", "bold", ""), (" ", "", ""), ("c", "code", ""), (" ", "", ""), ("d", "link", "https://e"),
     ]
+
+
+def _sites_script():
+    import importlib.util
+    import sys
+
+    spec = importlib.util.spec_from_file_location("supported_sites", REPO / "scripts" / "supported_sites.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses look the module up by name
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_sites_section_is_up_to_date():
+    sites = _sites_script()
+    text = GUIDE.read_text(encoding="utf-8")
+    assert text == sites.guide_with_section(text, sites.load()), (
+        "The guide's site list doesn't match scripts/supported_sites.txt. "
+        "Run python scripts/supported_sites.py and commit the guide."
+    )
+
+
+def test_sites_section_comes_last():
+    titles = [t for level, t in guide.headings(guide.parse(GUIDE.read_text(encoding="utf-8"))) if level == 2]
+    assert titles[-1] == "Sites ClipClaw can download from"
+
+
+def test_sites_list_has_no_repeats():
+    sites = _sites_script()
+    seen = {}
+    for cat in sites.load():
+        assert cat.intro, f"Category {cat.title!r} has no paragraph under its heading"
+        for site in cat.sites:
+            assert site not in seen, f"{site!r} is in both {seen[site]!r} and {cat.title!r}"
+            seen[site] = cat.title

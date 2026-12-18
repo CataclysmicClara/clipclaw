@@ -3,11 +3,14 @@ This guide is bundled with ClipClaw and opens from the Guide button.
 When you add or rename an option, describe it here using the exact label
 from the window: tests/test_guide.py fails if a label is missing.
 To refresh the pictures, run: python scripts/screenshots.py
+The last section, Sites ClipClaw can download from, is written by
+python scripts/supported_sites.py from scripts/supported_sites.txt.
+Edit that file and run the script, not the section itself.
 -->
 
 # ClipClaw user guide
 
-ClipClaw downloads videos from YouTube and the other sites yt-dlp supports. For picture galleries, Instagram and a few Chinese video sites it hands the link to gallery-dl, Instaloader or you-get instead, and the links box shows which one each link goes to. You paste links, pick a folder and press Download. This guide explains every button and option. Press **Guide** at the top right of the window to open it inside ClipClaw at any time. It works offline, and the list on the left jumps to any section.
+ClipClaw downloads videos from YouTube and the other sites yt-dlp supports. For picture galleries, Instagram and a few Chinese video sites it hands the link to gallery-dl, Instaloader or you-get instead, and the links box shows which one each link goes to. You paste links, pick a folder and press Download. The full list of sites is at the end, in [Sites ClipClaw can download from](#sites-clipclaw-can-download-from). This guide explains every button and option. Press **Guide** at the top right of the window to open it inside ClipClaw at any time. It works offline, and the list on the left jumps to any section.
 
 ## Downloading step by step
 
@@ -508,7 +511,7 @@ gallery-dl, you-get and Instaloader are Python programs that are only published 
 
 **My live recording is a .ts file.** That's how ClipClaw records every live stream, so a recording cut short still plays. VLC and most players open it. To get an MP4, tick **Convert with ffmpeg when it ends** before you start, or press **Convert leftover recordings** afterwards.
 
-**Which sites work?** Every site yt-dlp supports, plus the picture and gallery sites gallery-dl supports and Instagram through Instaloader (see [Which tool gets each link](#which-tool-gets-each-link)). ClipClaw also adds support for News Corp Australia sites such as news.com.au, the Herald Sun, The Daily Telegraph and NT News. Paywalled videos still need a subscription and **Use cookies from**.
+**Which sites work?** Every site yt-dlp supports, plus the picture and gallery sites gallery-dl supports and Instagram through Instaloader (see [Which tool gets each link](#which-tool-gets-each-link)). ClipClaw also adds support for News Corp Australia sites such as news.com.au, the Herald Sun, The Daily Telegraph and NT News. Paywalled videos still need a subscription and **Use cookies from**. [Sites ClipClaw can download from](#sites-clipclaw-can-download-from) at the end of this guide lists them all by type.
 
 **Where are my settings stored?** In a file called `settings.json`:
 
@@ -531,3 +534,131 @@ Press **Guide** at the top right of the main window. The guide opens in its own 
 ## About the screenshots
 
 The screenshots show ClipClaw running on Linux, so buttons and fonts look a little different on Windows and macOS. The window layout and every label are the same. They're taken by a script that opens ClipClaw and fills it with example data, so the links, file names, versions and log lines in them are made up. The update offer and the tools flags show a made-up newer version.
+
+## Sites ClipClaw can download from
+
+This list has about 1,040 sites, sorted by what they mostly offer. It was made on 18 December 2026 from the lists that yt-dlp 2026.12.12, gallery-dl 1.32.22, you-get 0.4.1743 and Instaloader 4.16.1 publish. Sites change their pages all the time and the tools change with them, so a site here can stop working for a while, and new sites get added. ClipClaw keeps the tools up to date (see [Keeping tools up to date](#keeping-tools-up-to-date)), so you get each fix as soon as it's out.
+
+- Sites with videos and sound go to yt-dlp. The picture, comic and image board sites go to gallery-dl. [Which tool gets each link](#which-tool-gets-each-link) explains the rest.
+- A site that isn't here may still work, so paste the link and try. yt-dlp finds videos on many pages it has no name for, and when it can't, gallery-dl gets a try.
+- Some sites need you to sign in or pay for a subscription. Sign in with your browser first, then use **Use cookies from**.
+- Some sites only play their videos in their own country.
+- Sites that yt-dlp marked as broken on 18 December 2026 are left out.
+- Adult sites aren't listed, though yt-dlp and gallery-dl support many of them.
+- For every site and every kind of page on it, see [yt-dlp's own list](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md) and [gallery-dl's own list](https://github.com/mikf/gallery-dl/blob/master/docs/supportedsites.md).
+
+### Video sharing and social media
+
+Sites where people upload their own videos. For X, Reddit, Tumblr, Flickr, Imgur, Pinterest and Bluesky, gallery-dl saves the pictures when a post has no video. Instagram profiles, picture posts and stories go to Instaloader. Youku, iQiyi, Mango TV, Tencent Video, Sohu, LeTV, Bilibili, AcFun, Douyin, Ixigua, Weibo and Kuaishou can also use you-get.
+
+3Speak, 56.com, 9GAG, AcFun, Aitube (Kazakhstan), Aparat, Baidu Video, BanBye, Banned.Video, Bilibili, BitChute, Bluesky, Boosty, CDA (Poland), Chilloutzone, Coub, CrowdBunker, Dailymotion, Douyin, Dumpert, Dzen, eBaum's World, Facebook, FC2 Video, Freespeech.org, Funker530, FuyinTV, Gab, Gettr, Glide, GodResource, Imgur, Indavideo (Hungary), Instagram, Ixigua, Kakao TV, Kenh14 (Vietnam), Ku6, Kuaishou, Likee, LinkedIn, Livestreamfails, Mail.ru video, Meipai, Minds, Mocha Video (Vietnam), Mojevideo (Slovakia), MySpace, MyVideo (Georgia), MyVidster, Naver TV, Newgrounds, Niconico, Nitter, Odysee and LBRY, OK.ru, Parler, Parti, Patreon, Pear Video, PeerTube, Pinterest, Pr0gramm, Reddit, Rokfin, Rumble, Rutube, Sapo Vídeos, Shiey, Sina Video, Skeb, Snapchat Spotlight, Sohu video, StoryFire, Stream.cz, Streamable, Substack, Telegram, TikTok, Toutiao, Truth Social, Tumblr, Vbox7, Videa (Hungary), VidLii, Vimeo, VK, Weibo, WeVidi, WorldStarHipHop, Wykop, X (Twitter), Xiaohongshu, Xinpianchang, Yandex Video, Yappy, YouTube, Zapiks, Zhihu.
+
+### Live streaming and gaming
+
+Live streams, game clips and gaming sites. Tick **Live stream** to record a stream that's on now.
+
+17LIVE, AliExpress Live, Allstar, Bigo Live, Bilibili Live, Caltrans traffic cameras, CHZZK, CozyTV, DLive, Douyu, GameDev.tv, GameJolt, GameSpot, GameStar, Giant Bomb, Goodgame, Gronkh.tv, Holodex, Huajiao, Huya, Hytale, IGN, Ivideon, Kick, Kukulu Live, Loco, Medal.tv, Mirrativ, MixChannel, Mixlr, Nest cameras, Nintendo, OPENREC and mellow-fan, PandaLive (Korea), Picarto, RoyaLive (Jordan), SHOWROOM, SOOP (formerly AfreecaTV), Stacommu, Steam, TapTap, TTingLive, TwitCasting, Twitch, Ustream, VK Play Live, Webcamera.pl, whowatch, Xbox Clips, YouNow.
+
+### TV channels and broadcasters
+
+Public and commercial TV channels, their catch-up services and their websites. Many only work from the channel's own country, and some need you to sign in.
+
+10 (Australia), 1News (New Zealand), 24 Kanal (Ukraine), 2M (Morocco), 3Cat (Catalonia), 3sat, 5 TV (Russia), 7plus (Australia), 9Now and 9News (Australia), A&E and Lifetime, ABC (Australia) and ABC iview, ABC (US), ABC local stations (US), AbemaTV, Adult Swim, Agalega (Galicia), Aloula (Saudi Arabia), Amadeus TV, AMC Networks, America's Test Kitchen, American Heroes Channel, Animal Planet, Antenna and ANT1 (Greece), ARD Mediathek, Arte, Atresplayer (Spain), AZ Medien (Switzerland), BBC iPlayer and BBC, BET, Bibel TV, BioBioChile TV, Biography, Bravo, bTV Plus (Bulgaria), BX1 (Brussels), Canal 1 (Colombia), Canal Alpha (Switzerland), Canal Sur Más (Spain), Canal+ (France), canalc2.tv, Caracol TV Play (Colombia), CBC and CBC Gem, CCTV, Channel One Russia, Cielo TV (Italy), Comedy Central, Cooking Channel, Corus (Global TV and HGTV Canada), CRTVG (Galicia), CTV and Bell Media, Dagelijkse Kost, Dangal Play (India), Daystar, dctp.tv, Destination America, Discovery (Germany), Discovery Life, Disney, DR TV and DR Bonanza (Denmark), Duoplay (Estonia), El Trece (Argentina), ERR (Estonia), ERT and ERTFLIX (Greece), Česká televize, FilmOn, Food Network, Fox, Fox 9, FPT Play (Vietnam), France TV, Funk, Gaia, Globo, GMA Network, Go Discovery, GoPlay (Belgium), HBO, Helsinki Kanava and other Finnish local TV, Het Klokhuis, HGTV, History, hr-fernsehen, HRTi (Croatia), ICI Tou.tv, Investigation Discovery, iQiyi, Islam Channel, ITV, JOJ (Slovakia), JTBC (Korea), KiKA, La Xarxa (Catalonia), La7, LeTV, LiTV (Taiwan), LNK (Lithuania), Locipo (Japan), LRT (Lithuania), LSM Replay (Latvia), Maariv (Israel), Mango TV, MBN (Korea), MDR, MediaKlikk (Hungary), Mediaset Infinity (Italy), Mega TV (Greece), mewatch and Toggle (Singapore), MTG and Viaplay, MTV, Māori Television, Nate TV (Korea), National Geographic, NBC, NDR, NHK and NHK for School, Nick, Noovo and tv5unis (Canada), Nova (Czech Republic), Nova Play (Bulgaria), Now Canal (Portugal), NPO (Netherlands), NRK (Norway), NTV (Japan), NTV (Russia), Open TV (Greece), Outside TV, PBS and PBS Kids, Phoenix, Play Suisse, Polsat Go, Prima (Czech Republic), puhutv (Turkey), Rai and RaiPlay (Italy), RCTI+ (Indonesia), Red Bull TV, RTL (Luxembourg), RTL (Netherlands), RTP (Portugal), RTV Slovenija, RTVC (Colombia), RTVE (Spain), RTÉ (Ireland), RÚV (Iceland), S4C, SBS (Australia), SBS (Korea), Science Channel, Scripps Networks, ServusTV, Shahid, Sky (Italy), Sky Arte (Italy), Smotrim (Russia), Sohu TV, South Park, SR (Saarland), SRF and RTS (Swiss public TV), Star TV (Turkey), STV, STVR (Slovakia), SVT (Sweden), Syfy, Szeged TV, Tarang Plus (India), TBS, TBS (Japan), Tele 13 (Chile), Tele 5, Telecaribe, Telecinco and Cuatro (Spain), Telewebion (Iran), Tencent Video, TF1 and TF1+, This Old House, ThreeNow (New Zealand), TLC, Toggo, Toon Goggles, Travel Channel, TRT Çocuk, TV 2 (Denmark), TV 2 (Norway), TV Noe, TV2 Play (Hungary), TV3 Play (Baltics), TV4 (Sweden), TV5Monde, TV8 (Italy), TVA+ (Canada), TVC (Russia), TVer (Japan), TVI Player (Portugal), TVO (Ontario), TVP (Poland), Télé-Québec, USA Network, VH1, Vidio (Indonesia), VRT MAX (Belgium), VTM and Medialaan (Belgium), VTV (Vietnam), WDR, WP Pilot (Poland), Yle Areena (Finland), Youku, ZDF.
+
+### Streaming services, films and anime
+
+Paid and free streaming services, film archives and trailers. Most paid services need you to sign in, so use **Use cookies from**. ClipClaw can't download anything protected by DRM, which rules out Netflix, Disney+, Prime Video and most other big subscription services.
+
+1&1 TV, Allociné trailers, Amazon miniTV, Amazon MX Player, Angel Studios, Animation Digital Network, BBV TV, Beacon, Bilibili anime, Charlie Rose, Cineteca Milano, Cineverse, Croatian Film, Culture Unplugged, CuriosityStream, Discovery+, DPlay, Dropout, Epicon, EWE TV, FilmArchiv Austria, Filmweb, Floatplane, Free TV (freetv.com), Glattvision TV, Harpodeon, HIDIVE, Historic Films, HitRecord, Hotstar, Hungama, iflix, IMDb trailers, ivi, KinoPoisk, M-net TV, Magellan TV, Massengeschmack TV, Moviepilot trailers, MySpass, Mzaalo, Nebula, NetPlus TV, Netzkino, NFB (National Film Board of Canada), Nowness, NZ On Screen, OF TV, OnDemandChina, OnDemandKorea, Osnatel TV, Paramount Press Express, peer.tv, Popcorn TV (Italy), Popcorntimes, Quantum TV, Rooster Teeth, Rotten Tomatoes trailers, RT Documentary, SAK TV, Salt TV, Sauce+, ShemarooMe, Soft White Underbelly, SonyLIV, Soviet's Closet, Star Trek, Teamcoco, The Chosen, TrueID, Tubi, Tvigle, VHX and Vimeo OTT, ViewLift, Viu, VR SQUARE, VTX TV, Waly TV, WeTV, Z-aN, Zattoo.
+
+### News, newspapers and magazines
+
+Videos on news sites and in online articles.
+
+ABC News (US), Aeon, Aktuálně.cz (DVTV), Al Jazeera English, Anvato (US TV news sites), APA (Austria), Arc Publishing news sites, Bergens Tidende, BFM TV, Bild, Bloomberg, Boston Globe, Breitbart, Business Insider, BuzzFeed, CBS News and local CBS stations, CGTN, CNBC, CNN, CNN Indonesia, Condé Nast (Vogue and Wired), Corriere della Sera (RCS), CP24, Cracked, Crooks and Liars, CTS News (Taiwan), CTV News, Dagbladet, Daily Mail, Daily Wire, Democracy Now!, Der Spiegel, Detik, Digiteka (French news sites), El País, Expressen, FAZ, FiveThirtyEight, Fox News and Fox Business, franceinfo, Gazeta Wyborcza, GB News, GEDI (La Repubblica and La Stampa), Germanupa, Glomex (German news sites), Golem.de, Heise, HuffPost, Il Post, Iltalehti, Inc., Internazionale, Israel National News, Kicker, Kompas, LCI, Le Figaro, Le Monde, Life.ru, Liputan6, Mediaite, Metacritic, Mir 24, Mirror, MSN, n-tv, N1 (Balkans), NBC News and NBC local stations, NewsPicks, Newsy, Nexx (German news sites), NOS (Netherlands), NYT Cooking, NYTimes, NZ Herald, NZZ, onet.pl, Press TV, Rai News, RT, Ruptly, Seznam Zprávy, Sky News, Sky News Australia, Telegraaf, The Epoch Times, The Highwire, The Hollywood Reporter, The Intercept, The Sun, The Wall Street Journal, The Washington Post, The Weather Channel, TMZ, Toronto Star, TRT World, TruNews, TVA Nouvelles, Tweakers, UDN (Taiwan), UOL (Brazil), USA Today, Vox Media, Vísir (Iceland), Yahoo, Zetland.
+
+ClipClaw adds News Corp Australia's sites with its own yt-dlp plugin: news.com.au, NT News, the Herald Sun, The Daily Telegraph, The Courier-Mail, The Advertiser (adelaidenow), The Mercury, the Geelong Advertiser, the Cairns Post, the Townsville Bulletin, the Gold Coast Bulletin, The Australian, The Weekly Times, CODE Sports and Kids News.
+
+### Sport
+
+Leagues, clubs and sports channels.
+
+Bundesliga, DFB TV, ESPN, ESPNcricinfo, ETTU TV (table tennis), European Tour golf, Eurosport, FC Zenit, FIFA, FootyRoom, Formula 1, Fox Sports, Gaskrank (motorbikes), Masters golf, Match TV (Russia), Matchi TV, MLB, MLS, NASCAR Classics, NFHS Network, NFL, NHL, NRL Watch, Olympics, OneFootball, Peloton, Perform Group (DAZN), PGA Tour, Pinkbike, PokerGO, Premiership Rugby, SEN (Australia), Sport Europe, Sport5 (Israel), Tennis TV, UFC Fight Pass, Veo, Volej TV, Wimbledon, Win Sports (Colombia), Wrestle Universe, WWE.
+
+### Music
+
+Music sites, concerts and sound clips. Tick **Audio only** to save just the sound.
+
+Apple Music, Asobi Stage, Audiodraft, Audiomack, Audius, Bandcamp, BandLab, Beatport, Bilibili music, Blerp sound clips, Clyp, Damtomo (karaoke), Digital Concert Hall (Berlin Phil), Discogs, e+ (eplus) live concerts, eggs, Epidemic Sound, Freesound, Genius, Graspop, HearThis.at, Hungama Music, Hype Machine, IDAGIO, Jamendo, JioSaavn, Last.fm, MagentaMusik, Medici.tv, Melon, Mixcloud, Monster Siren, Monstercat, MuseScore, Mx3 (Switzerland), Neko Hacker, NetEase Cloud Music, Nina Protocol, NTS Radio, Palco MP3, Philharmonie de Paris, Pia Live, Piapro, Q-dance, QQ Music, ReverbNation, Rinse FM, SampleFocus, SoundCloud, SPWN, Stage+ (Deutsche Grammophon), StreetVoice, theater complex town, Universal Music (Germany), Vevo, Weverse, Whyp, Yandex Music, Zaiko, Zing MP3.
+
+### Podcasts, radio and audiobooks
+
+Podcast hosts, radio stations and their archives. Tick **Audio only** to save just the sound.
+
+Acast, ARD Audiothek, Art19, Audioboom, CamFM, CJSW, Daily Wire podcasts, Deutschlandfunk, FranceCulture, Global Player (Capital and Heart), iHeartRadio, iVoox, Libsyn, Listen Notes, LRT Radio, Mave, Megaphone, Mixlr recordings, Mujrozhlas (Czech Radio), NHK Radio, NJOY, Noice, NPR, NRK Radio podcasts, Omny.fm, OnePlace, onsen, ORF FM4, Player FM, Podbay, Podchaser, Polskie Radio, PrankCast, PRX, QingTing FM, Radiko, Radio 1 (Belgium), Radio France, Radio Kapitał, Radio Radicale, Radio Zet, Radio-Canada, Radlive, RaiPlay Sound, Ride Home, Rozhlas (Czech Radio), Rozhlas Vltava, RTL Radio (Luxembourg), RTRFM, Simplecast, Spreaker, Sveriges Radio, The Guardian podcasts, This American Life, TOK FM, TuneIn, Vocaroo, Wyborcza podcasts, Ximalaya.
+
+### Courses, lectures and talks
+
+Online courses, university lectures, conference talks and webinars. Paid courses need you to sign in.
+
+Academic Earth, Adobe TV, Alura, Amara, Arnes Video (Slovenia), BerufeTV, Bilibili courses, Blackboard Collaborate, Bpb (German civic education), BrainPOP, Brilliant Pala, Cellebrite, Cisco Live, Craftsy, Cybrary, DrTalks, egghead, Fathom, Français Facile (RFI), Frontend Masters, GetCourse, GoTo Stage, InfoQ, ITProTV, JoVE, Khan Academy, Kodeco (raywenderlich.com), KTH Play, Laracasts, Learning on Screen, Lecturio, Lumni, media.ccc.de, Mediasite, Microsoft Learn and Build, MIT OpenCourseWare, MIT TechTV, NetApp, NHK for School, Nobel Prize, NRK Skole, O'Reilly (Safari Books Online), ON24, Opencast, Packt, Panopto, Platzi, Pluralsight, PyVideo, RBG TUM, @Scale, SchoolTV (Netherlands), Slideshare and SlidesLive, Stockholm University Play, Studyflix, Teachable, TED, Treehouse, TU Graz Tube, Udemy, Université de Strasbourg, UR Play (Sweden), VideoLectures.NET, Web of Stories, Webex recordings, Zoom recordings.
+
+### Parliaments and government
+
+Live and recorded debates and meetings.
+
+Bundestag, C-SPAN, CPAC, European Parliament, Japanese House of Councillors, Japanese House of Representatives, KommuneTV (Norwegian council meetings), Parliament Live (UK), Parlview (Australia), TVW (Washington State), United Nations Web TV, US Senate.
+
+### Archives, museums and libraries
+
+Film, TV and web archives.
+
+altCensored, Elonet (Finland), EUscreen, Ina (France), Internet Archive, Library of Congress, Moving Image Archive (Scotland), Wayback Machine, Wikimedia Commons, Yorkshire and North East Film Archive.
+
+### Shopping and brands
+
+Product videos on shopping sites and brand pages.
+
+Alibaba, Amazon product and review videos, Audi MediaCenter, eBay, GoPro, Groupon, HSE (Home Shopping Europe), Kickstarter, LEGO, Shopify shops (product pictures).
+
+### Video players and hosting services
+
+Companies that host videos for other websites. When a page plays its video with one of these, paste the page's link and ClipClaw usually finds the video. yt-dlp also finds a plain video on most other web pages, even ones this list doesn't name.
+
+23video, 3Q SDN, Bitmovin, Blogger and WordPress video embeds, BoxCast, Brightcove, Bunny Stream, Camtasia, Clipchamp, Cloudflare Stream, CloudyCDN, Dacast, Digiview, Elementor, Embedly, JStream, JW Player, Kaltura, Loom, MainStreaming, Mangomolo, MediaStream, Muse.ai, Mux, Piksel, Plyr, Rudo Video, Screencast-O-Matic, Screencast.com, Screencastify, ScreenRec, Sibnet, SproutVideo, Streaks, Subsplash, thePlatform, Uliza, uplynk, uStudio, VideoKen, VideoPress, Vidflex, Vidly, vids.io, Vidyard, ViMP, Viously, VOD Platform, Vox Media Volume, Webcaster, WimTV, Wistia, Zype.
+
+### Cloud storage and file sharing
+
+Shared links to video, audio and picture files.
+
+Box, Catbox, CyberFile, Dropbox, filester.me, Gofile, Google Drive, Koofr, MixDrop, OneDrive and SharePoint, ownCloud and Nextcloud shares, Photobucket, pixeldrain, Tungsten, Uploadir, webmshare, Yandex Disk.
+
+### Pictures, art and photography
+
+gallery-dl saves the pictures on these sites. A link to a gallery, profile or search saves everything in it.
+
+35PHOTO, 500px, Adobe Lightroom, Adobe Portfolio, AIBooru, Architizer, Are.na, ArtStation, Behance, Bluesky pictures, BOOTH, Ci-en, Civitai, Comedy Wildlife Photography Awards, Danbooru, Derpibooru, Desktopography, DeviantArt, e926, Fantia, Flickr, foriio, Fur Affinity, Furbooru, Gelbooru, Imgur albums, Inkbunny, Instagram profiles and posts, Itaku, itch.io, Kabe-uchi Room (かべうち), Konachan, Lexica, Listal, LOFTER, Mangoxo, Mastodon servers, Misskey, Naver Blog, Niconico Seiga, nijie, Pexels, PhotoVogue, Piczel, Pillowfort, Pinterest pictures, pixiv, pixivFANBOX, Pixnet, Plurk, Poipiku, Ponybooru, Reddit galleries and pictures, Safebooru, Sakugabooru, SlickPic, SmugMug, Speaker Deck, SteamGridDB, SubscribeStar, Tenor, Toyhouse, Tumblr pictures, Twibooru, Unsplash, VSCO, Wallhaven, Wallpaper Cave, Weasyl, WikiArt, X (Twitter) pictures, Xfolio, yande.re, Zerochan.
+
+### Image hosts
+
+gallery-dl saves the pictures from these image hosting sites.
+
+Acidimg, ImageBam, ImageChest, ImagePond, ImageShack, ImageTwist, Imagevenue, ImgBB, imgbox, Imgclick, ImgDrive, imgpile, IMGPV, Imgspice, ImgTaxi, imgth, ImgWallet, IMX.to, JPG Fish, Lensdump, PicState, PiXhost, Postimages, Putmega, S3ND, SilverPic, TurboImageHost, Vipr.im.
+
+### Comics, manga and webtoons
+
+gallery-dl saves the pages as pictures. A chapter link saves that chapter, and a series link saves every chapter.
+
+Comic Vine, Comick, Dandadan, Danke fürs Lesen, Dynasty Reader, HiperDEX, KaliScan, Keenspot, Komikcast, Madokami, Manga Fox, Manga Here, MangaDex, MangaFire, MangaFreak, MangaKakalot, MangaNato, MangaNelo, MangaPark, MangaRead, MangaReader, MangaTaro, MangaTown, Naver Webtoon, Rawkuma, Read Comic Online, Sen Manga, Tapas, TCB Scans, WEBTOON, Weeb Central, WeebDex.
+
+### Image boards and forums
+
+gallery-dl saves the pictures and videos in a thread or board.
+
+2ch, 2chen, 4archive, 4chan, 4chanarchives, 4plebs, 8chan, 8kun, 94chan, Arcalive, arch.b4k.dev, Archived.Moe, Desuarchive, Endchan, Fireden, Futaba Channel, JoyReactor, Kohlchan, Palanq, Raddle, RebeccaBlackTech, Warosu.
+
+### Blogs, wikis and other sites
+
+gallery-dl saves the pictures and files on these sites. Stories on Archive of Our Own and pixiv novels are saved as documents.
+
+Archive of Our Own (fan fiction), Azur Lane Wiki, Blogger and Blogspot, Bulbapedia, Fandom, HatenaBlog, Issuu (magazines), Khinsider (game soundtracks), livedoor Blog, MediaWiki sites, PidgiWiki, pixiv novels, Short links from bit.ly and t.co, Super Mario Wiki, Telegraph (telegra.ph), wiki.gg, Wikimedia and Wikispecies.
