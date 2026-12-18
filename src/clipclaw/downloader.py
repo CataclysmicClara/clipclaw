@@ -14,11 +14,11 @@ import signal
 import subprocess
 import tempfile
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import paths, subtitles
+from . import extras, paths, router, subtitles
 from .tsclean import TsCleaner, clean_file
 from .settings import AUDIO_M4A, QUALITY_MP4, VERTICAL_ROTATE, Settings
 
@@ -110,6 +110,9 @@ class Tools:
     ffmpeg: Path
     ffprobe: Path
     deno: Optional[Path] = None
+    # gallery-dl, you-get and Instaloader that are installed: tool name ->
+    # the folder they're installed in (see extras.py).
+    extras: Dict[str, Path] = field(default_factory=dict)
 
 
 # --------------------------------------------------------------------------
@@ -1439,6 +1442,82 @@ class _BlockSaver:
 
 
 # --------------------------------------------------------------------------
+# gallery-dl, you-get and Instaloader
+# --------------------------------------------------------------------------
+
+VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".flv", ".f4v", ".mov", ".m4v", ".ts", ".avi", ".3gp"}
+AUDIO_EXTS = {".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".flac"}
+IMAGE_EXTS = ("jpg", "jpeg", "png", "gif", "webp", "avif", "bmp")
+# Unfinished downloads: gallery-dl's .part, you-get's .download.
+PARTIAL_EXTS = {".part", ".download", ".tmp"}
+# The folder Instaloader saves into, inside the Save to folder.
+INSTAGRAM_DIR = "Instagram"
+# gallery-dl's exit code for a link it has no extractor for.
+GALLERY_DL_NO_EXTRACTOR = 64
+# Colours that you-get writes even into a pipe.
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+YOU_GET_PROGRESS_RE = re.compile(r"^\s*(?P<pct>\d+(?:\.\d+)?)% \(")
+INSTALOADER_PROGRESS_RE = re.compile(r"^\[\s*(?P<n>\d+)/\s*(?P<total>\d+)\]")
+
+
+def build_other_args(tool: str, url: str, dest: Path, settings: Settings) -> List[str]:
+    """The arguments for gallery-dl, you-get or Instaloader (see
+    extras.run_command for the rest of the command)."""
+    cookies = settings.cookies_browser
+    if tool == router.GALLERY_DL:
+        # --config-ignore, like yt-dlp's --ignore-config: a gallery-dl
+        # config file of your own doesn't change what ClipClaw does.
+        # output.mode=pipe prints each saved file's path on a line of its
+        # own, and "# path" for one it already had.
+        args = ["--config-ignore", "--no-colors", "-o", "output.mode=pipe", "-d", str(dest)]
+        if cookies:
+            args += ["--cookies-from-browser", cookies]
+        if settings.audio_only:
+            args += ["--filter", f"extension not in {IMAGE_EXTS!r}"]
+        return args + ["--", url]
+    if tool == router.YOU_GET:
+        args = ["--no-caption", "-o", str(dest)]
+        if settings.playlists:
+            args.append("--playlist")
+        return args + ["--", url]
+    if tool == router.INSTALOADER:
+        target = router.instagram_target(url)
+        if target is None:
+            raise RuntimeError("Instaloader can't read this Instagram link")
+        args = [
+            "--dirname-pattern", str(dest / INSTAGRAM_DIR / "{profile}"),
+            "--filename-pattern", "{date_utc}_UTC_{shortcode}",
+            "--no-metadata-json", "--no-captions", "--no-video-thumbnails", "--no-profile-pic",
+            *target.options,
+        ]
+        if cookies:
+            args += ["--load-cookies", cookies]
+        if settings.audio_only:
+            args.append("--no-pictures")
+        return args + ["--", target.target]
+    raise ValueError(tool)
+
+
+def _snapshot(root: Path, recursive: bool) -> Dict[Path, float]:
+    """Every file under root (or only in it) with its modified time."""
+    found: Dict[Path, float] = {}
+    if not root.is_dir():
+        return found
+    entries = root.rglob("*") if recursive else root.iterdir()
+    for p in entries:
+        try:
+            if p.is_file():
+                found[p] = p.stat().st_mtime
+        except OSError:
+            continue
+    return found
+
+
+def _finished(path: Path) -> bool:
+    return path.suffix.lower() not in PARTIAL_EXTS
+
+
+# --------------------------------------------------------------------------
 # Job runner
 # --------------------------------------------------------------------------
 
@@ -1557,6 +1636,17 @@ class Job:
         video, the playlist comes back as one item that yt-dlp downloads
         in one go.
         """
+        steps = self.chain(url)
+        if steps[0].tool != router.YTDLP:
+            return [(url, False)]  # the other tool reads it as a whole
+        try:
+            return self._expand(url)
+        except RuntimeError as exc:
+            if len(steps) > 1 and router.passes_on(steps[1], str(exc)):
+                return [(url, False)]  # for the next tool to try
+            raise
+
+    def _expand(self, url: str) -> List[Tuple[str, bool]]:
         cmd = build_ytdlp_list_command(self.tools, url, self.settings)
         self.log(f"Reading {url}")
         proc = self._popen(cmd)
@@ -1587,6 +1677,10 @@ class Job:
         self.log(f"Found {len(entries)} videos.")
         return [(e, False) for e in entries]
 
+    def chain(self, url: str) -> List[router.Step]:
+        """The tools to try for url, in order (see router.py)."""
+        return router.chain(url, self.settings.other_downloaders, self.tools.extras, self.live)
+
     def run(self, url: str, whole_playlist: bool = False) -> List[Path]:
         if self._cancel.is_set() or self._stop.is_set():
             raise Cancelled()
@@ -1594,6 +1688,30 @@ class Job:
         out_dir.mkdir(parents=True, exist_ok=True)
         if self.live:
             return self._run_live(url, out_dir)
+        steps = self.chain(url)
+        errors: List[Tuple[str, Exception]] = []
+        for n, step in enumerate(steps):
+            try:
+                if step.tool == router.YTDLP:
+                    return self._run_ytdlp(url, out_dir, whole_playlist)
+                return self._run_other(step.tool, url, out_dir)
+            except Cancelled:
+                raise
+            except Exception as exc:
+                if self._cancel.is_set():
+                    raise Cancelled() from exc
+                errors.append((step.tool, exc))
+                after = steps[n + 1] if n + 1 < len(steps) else None
+                if after is None or not router.passes_on(after, str(exc)):
+                    break
+                if step.tool != router.YTDLP:
+                    self.log(f"{step.tool} failed: {exc}")
+                self.log(f"{step.tool} couldn't download this link, so trying {after.tool}.")
+        if len(errors) == 1:
+            raise errors[0][1]
+        raise RuntimeError(" / ".join(f"{tool}: {exc}" for tool, exc in errors))
+
+    def _run_ytdlp(self, url: str, out_dir: Path, whole_playlist: bool = False) -> List[Path]:
         # ignore_cleanup_errors: on Windows a file can stay locked for a
         # moment after its process is killed. A leftover temp folder is
         # better than turning a Cancel into a failure.
@@ -1637,6 +1755,178 @@ class Job:
                 os.replace(part, dst)
                 results.append(dst)
             return results
+
+    # ---------------------------------------- gallery-dl, you-get, Instaloader
+
+    def _run_other(self, tool: str, url: str, out_dir: Path) -> List[Path]:
+        """Download url with gallery-dl, you-get or Instaloader.
+
+        Without conversion or Audio only, the files go straight into the
+        Save to folder, so each tool can skip the files it already saved
+        there. Otherwise they go into the temp folder first, and only the
+        converted videos (and the pictures, unless it's Audio only) move
+        into the Save to folder, in the same folders inside it.
+        """
+        s = self.settings
+        skipped = []
+        if self.section:
+            skipped.append("Only part of the video")
+        if s.burning:
+            skipped.append("Burn in subtitles")
+        if s.audio_lang:
+            skipped.append("Audio language")
+        if skipped:
+            self.log(f"{' and '.join(skipped)} only work with yt-dlp, so {tool} saves the whole thing.")
+        if not (s.converting or s.audio_only):
+            return self._fetch_other(tool, url, out_dir)
+        with tempfile.TemporaryDirectory(
+            prefix=".clipclaw-", dir=out_dir, ignore_cleanup_errors=True
+        ) as tmp:
+            tmpdir = Path(tmp)
+            dest = tmpdir / "get"
+            dest.mkdir()
+            try:
+                files = self._fetch_other(tool, url, dest)
+            except Cancelled:
+                raise
+            except Exception:
+                # Keep what finished before the error.
+                files = sorted(p for p in _snapshot(dest, True) if _finished(p))
+                if not files:
+                    raise
+                self._finish_other(files, dest, out_dir, tmpdir)
+                raise
+            return self._finish_other(files, dest, out_dir, tmpdir)
+
+    def _fetch_other(self, tool: str, url: str, dest: Path) -> List[Path]:
+        """Run the tool and return the files it saved in dest."""
+        lib = self.tools.extras[tool]
+        cmd = extras.run_command(tool, build_other_args(tool, url, dest, self.settings), lib)
+        # gallery-dl names every file it saves. For the others, look at
+        # what's new in the folder they save into.
+        watch = (dest / INSTAGRAM_DIR, True) if tool == router.INSTALOADER else (dest, False)
+        before = _snapshot(*watch) if tool != router.GALLERY_DL else {}
+        self.log(f"Downloading {url} with {tool}")
+        proc = self._popen(cmd, cwd=lib)
+        files: List[Path] = []
+        had = 0
+        last_error = ""
+        tail: List[str] = []
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            if self._cancel.is_set():
+                break
+            line = ANSI_RE.sub("", line).rstrip()
+            if not line:
+                continue
+            if tool == router.YOU_GET:
+                if "dukpy" in line:
+                    continue  # it needs dukpy for YouTube only, which never goes to you-get
+                m = YOU_GET_PROGRESS_RE.match(line)
+                if m:
+                    self.progress("Downloading", min(float(m["pct"]), 100.0))
+                    continue
+            elif tool == router.INSTALOADER:
+                m = INSTALOADER_PROGRESS_RE.match(line)
+                if m and int(m["total"]):
+                    n, total = int(m["n"]), int(m["total"])
+                    self.progress(f"Downloading post {n} of {total}", 100.0 * (n - 1) / total)
+            elif tool == router.GALLERY_DL:
+                path = line[2:] if line.startswith("# ") else line
+                path = path[4:] if path.startswith("\\\\?\\") else path
+                if os.path.isabs(path) and os.path.isfile(path):
+                    if line.startswith("# "):
+                        had += 1
+                        self.log(f"Already saved: {Path(path).name}")
+                    else:
+                        files.append(Path(path))
+                        self.log(f"Got {Path(path).name}")
+                        self.progress(f"Downloading  {len(files)} saved", None)
+                    continue
+            low = line.lower()
+            if "error" in low or "fail" in low:
+                last_error = line
+            tail = (tail + [line])[-3:]
+            self.log(line)
+        self._finish(proc)
+        if self._cancel.is_set():
+            raise Cancelled()
+        if tool != router.GALLERY_DL:
+            after = _snapshot(*watch)
+            files = sorted(p for p, t in after.items() if before.get(p) != t and _finished(p))
+        if proc.returncode != 0:
+            if tool == router.GALLERY_DL and proc.returncode == GALLERY_DL_NO_EXTRACTOR:
+                message = "gallery-dl doesn't support this link"
+            else:
+                message = last_error or (tail[-1] if tail else f"{tool} exited with code {proc.returncode}")
+            if not files:
+                raise RuntimeError(message)
+            self.log(f"{tool} stopped with an error after saving {len(files)} files: {message}")
+        if not files and not had:
+            raise RuntimeError(f"{tool} finished but saved nothing")
+        if had and not files:
+            self.log("Every file of this link was already in the Save to folder.")
+        return files
+
+    def _finish_other(self, files: List[Path], dest: Path, out_dir: Path, tmpdir: Path) -> List[Path]:
+        """Convert what the other tool saved in dest, the way the main
+        options say, into the same folders inside out_dir."""
+        s = self.settings
+        results: List[Path] = []
+        dropped = 0
+        for i, src in enumerate(files):
+            if self._cancel.is_set():
+                raise Cancelled()
+            try:
+                rel = src.parent.relative_to(dest)
+            except ValueError:
+                rel = Path()
+            target = out_dir / rel
+            target.mkdir(parents=True, exist_ok=True)
+            ext = src.suffix.lower()
+            media = ext in VIDEO_EXTS or (s.audio_only and ext in AUDIO_EXTS)
+            if s.audio_only and not media:
+                dropped += 1
+                continue
+            if not media:
+                dst = unique_path(target / src.name)
+                shutil.move(str(src), str(dst))
+                results.append(dst)
+                continue
+            if s.audio_only:
+                fmt = ".m4a" if s.audio_format == AUDIO_M4A else ".mp3"
+                if ext == fmt:
+                    dst = unique_path(target / src.name)
+                    shutil.move(str(src), str(dst))
+                    results.append(dst)
+                    continue
+                part = tmpdir / f"converting-{i}{fmt}"
+                info = probe_container(self.tools.ffprobe, src)
+                if info is not None and not info.has_audio:
+                    self.log(f"{src.name} has no sound, so it's left out.")
+                    continue
+                duration = info.duration if info else 0.0
+                error = self._run_ffmpeg(
+                    build_audio_command(self.tools.ffmpeg, src, part, copy=fmt == ".m4a"), part,
+                    "Converting", duration,
+                )
+                if error and fmt == ".m4a":
+                    error = self._run_ffmpeg(
+                        build_audio_command(self.tools.ffmpeg, src, part), part, "Converting", duration
+                    )
+                if error:
+                    raise RuntimeError("ffmpeg failed: " + error)
+                dst = unique_path(target / (src.stem + fmt))
+            else:
+                part = tmpdir / f"converting-{i}.mp4"
+                self._convert(src, part)
+                dst = unique_path(target / converted_name(src))
+            os.replace(part, dst)
+            results.append(dst)
+        if dropped:
+            self.log(f"Left out {dropped} pictures, because Audio only is on.")
+        self.progress("Done", 100.0)
+        return results
 
     # ------------------------------------------------------------ live
 
@@ -2460,7 +2750,7 @@ def find_tools() -> Optional[Tools]:
     ytdlp, ffmpeg, ffprobe = find_tool("yt-dlp"), find_tool("ffmpeg"), find_tool("ffprobe")
     if not (ytdlp and ffmpeg and ffprobe):
         return None
-    return Tools(ytdlp, ffmpeg, ffprobe, find_tool("deno"))
+    return Tools(ytdlp, ffmpeg, ffprobe, find_tool("deno"), extras.available())
 
 
 __all__ = ["Job", "Tools", "Cancelled", "Languages", "Section", "find_languages", "find_tools", "parse_section"]

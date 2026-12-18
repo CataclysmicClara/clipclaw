@@ -144,3 +144,61 @@ def test_every_live_stream_row_fits_the_width_already_there(window, scaling):
     left = app.opt_box.winfo_rootx()
     for w in app.live_opts:
         assert w.winfo_rootx() - left + w.winfo_width() <= width, w
+
+
+@pytest.mark.parametrize("scaling", SCALINGS)
+def test_tool_names_beside_the_links_move_nothing(window, scaling):
+    """The tool each link goes to shows beside it, in room the links box
+    gave up, so pasting links never widens the window or moves anything."""
+    root, app = window(scaling)
+    app.extras_installed = {"gallery-dl", "you-get", "Instaloader"}
+    width, xs, ys = _layout(root, app)
+    asked = root.winfo_reqwidth()
+    paste = app.url_text.master.grid_slaves(row=0, column=2)[0]
+    paste_x = paste.winfo_rootx()
+    links = [
+        "https://www.instagram.com/p/C1a2b3c4d5e/",
+        "https://www.pixiv.net/en/artworks/112233445",
+        "https://x.com/someone/status/1860000000000000000" + "0" * 80,
+        "https://www.youtube.com/watch?v=abc",
+    ]
+    app.url_text.insert("1.0", "\n".join(links))
+    root.update()
+    assert app.route_text.get("1.0", "end-1c").split("\n") == [
+        "Instaloader/yt-dlp", "gallery-dl/yt-dlp", "yt-dlp/gallery-dl", "yt-dlp",
+    ]
+    assert root.winfo_reqwidth() <= asked
+    assert _layout(root, app) == (width, xs, ys)
+    assert paste.winfo_rootx() == paste_x
+    # The longest name fits in the room it has.
+    font = app.route_text.cget("font")
+    need = root.tk.call("font", "measure", font, "Instaloader/yt-dlp")
+    assert app.route_text.winfo_width() >= int(need)
+    # Turned off, every link goes to yt-dlp.
+    app.other_var.set(False)
+    app._apply_option_states()
+    assert set(app.route_text.get("1.0", "end-1c").split("\n")) == {"yt-dlp"}
+
+
+@pytest.mark.parametrize("scaling", SCALINGS)
+@pytest.mark.parametrize("wider", (False, True))
+def test_a_long_tool_message_wraps_instead_of_widening(window, scaling, wider):
+    """wider: the window is wider than it asks to be, as when its minimum
+    size is more than its contents need (Windows CI at 1.333)."""
+    from clipclaw import tools
+
+    root, app = window(scaling)
+    if wider:
+        root.update()
+        root.minsize(root.winfo_reqwidth() + 200, 300)
+    app._show_tools_box(True)
+    root.update()
+    width, xs, _ = _layout(root, app)
+    asked = root.winfo_reqwidth()
+    result = tools.UpdateResult()
+    for name in tools.SHOWN_TOOLS:
+        result.tools[name] = tools.ToolStatus(name, None, "", "error", "ERROR: Could not find a version " * 8)
+    app._show_tool_labels(result)
+    root.update()
+    assert root.winfo_reqwidth() <= asked
+    assert _layout(root, app)[:2] == (width, xs)

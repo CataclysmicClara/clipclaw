@@ -2,7 +2,7 @@
 
 # ClipClaw
 
-A small desktop app for downloading videos with [yt-dlp](https://github.com/yt-dlp/yt-dlp). It runs on Windows, macOS and Linux, and every time you open it, it checks for new versions of yt-dlp, ffmpeg, ffprobe and deno and installs any updates.
+A small desktop app for downloading videos with [yt-dlp](https://github.com/yt-dlp/yt-dlp). It runs on Windows, macOS and Linux, and every time you open it, it checks for new versions of yt-dlp, ffmpeg, ffprobe and deno and installs any updates. Links that suit another tool better go to [gallery-dl](https://github.com/mikf/gallery-dl) (picture galleries), [Instaloader](https://github.com/instaloader/instaloader) (Instagram) or [you-get](https://github.com/soimort/you-get) (some Chinese video sites), which ClipClaw keeps up to date too.
 
 Only download videos you have the right to download. Respect each site's terms and copyright law where you live.
 
@@ -24,13 +24,13 @@ pip install clipclaw
 
 Then run `clipclaw` (or `python -m clipclaw`).
 
-The first launch downloads about 150 MB of tools, so give it a minute. Later launches only check for updates, which takes a few seconds.
+The first launch downloads about 150 MB of tools, plus about 25 MB for gallery-dl, you-get and Instaloader, so give it a minute or two. Later launches only check for updates, which takes a few seconds.
 
 **Linux:** tkinter isn't always installed with Python. If you get `No module named tkinter`, install it with your package manager, for example `sudo apt install python3-tk` on Debian or Ubuntu, or `sudo dnf install python3-tkinter` on Fedora.
 
 ## Using it
 
-1. Paste one or more video links, one per line.
+1. Paste one or more video links, one per line. The grey name beside each link is the tool that will download it.
 2. Pick a folder to save to.
 3. Choose your options and press **Download**.
 
@@ -65,6 +65,7 @@ The log box says in plain words what yt-dlp is doing, for example "Asking YouTub
 | Burn in subtitles | Off, English | Draws the subtitles in that language into the picture, so they show in every player. This re-encodes the video (see below). If a video has no subtitles in that language, it's saved without them and the log says so. Not available with Audio only. |
 | Use auto-generated captions if needed | On | Only applies when burning in subtitles. Uses the site's automatic captions (on YouTube, also automatic translations) when there are no proper subtitles in that language. |
 | Download whole playlists and channels | Off | Downloads every video in a playlist or channel link. With it off, a link like `watch?v=...&list=...` gets only that one video. |
+| Use gallery-dl, you-get and Instaloader when they suit a link better | On | Sends picture galleries, Instagram and some Chinese video sites to the tool that suits them, and hands a link on when yt-dlp can't get it (see below). Off, every link goes to yt-dlp and those three aren't checked for updates. |
 | Use cookies from | Off, Firefox | Lets yt-dlp use your sign-in from a browser (see below). The box is off every time the app opens. The browser you picked last time is remembered. |
 | Only part of the video | Off | Downloads only the part between the two times (see below). Not saved: it's off and blank every time the app opens. |
 
@@ -207,6 +208,36 @@ The log says "Left out 3:01 of pictures that can't be shown, 6:28 into the recor
 
 On Twitch, paste the channel link. When the channel is offline, yt-dlp reports "The channel is not currently live" and `--wait-for-video` retries every 30 seconds. `--live-from-start` on Twitch downloads the broadcast's VOD while it's still being written, so it only works when the streamer saves past broadcasts. Otherwise yt-dlp warns and records from now. Other sites ignore `--live-from-start`.
 
+### Other downloaders: gallery-dl, you-get and Instaloader
+
+`router.py` picks a chain of tools for each link: the first one gets the link, and the next one takes over if it fails. `Job.run` in `downloader.py` walks the chain. The links box shows the first two names of each chain beside each link (`router.label`), for example `yt-dlp/gallery-dl`.
+
+| Links | Chain | Passed on when |
+| --- | --- | --- |
+| Pixiv, DeviantArt, ArtStation, Danbooru, Gelbooru, Safebooru, e621, Wallhaven, Behance, imgbox; Imgur albums, Reddit galleries, direct `i.imgur.com` and `i.redd.it` pictures | gallery-dl, yt-dlp | any failure |
+| X (Twitter), Reddit, Tumblr, Flickr, Imgur, Pinterest, Bluesky | yt-dlp, gallery-dl | any failure, such as "No video could be found in this tweet" |
+| Instagram profiles, `/p/` posts, stories | Instaloader, yt-dlp | any failure |
+| Instagram `/reel/` and `/tv/` | yt-dlp, Instaloader | any failure |
+| Youku, iQiyi, Mango TV, Tencent Video (`v.qq.com`), Sohu TV, LeTV | you-get, yt-dlp | any failure |
+| Bilibili, AcFun, Douyin, Ixigua, Weibo, Kuaishou | yt-dlp, you-get | any failure |
+| Anything else | yt-dlp, gallery-dl | only yt-dlp's "Unsupported URL" |
+
+A tool that isn't installed is left out of the chain, and Live stream always uses yt-dlp alone. When every tool fails, the error names each one. With **Download whole playlists and channels**, a link whose chain starts with another tool isn't split by yt-dlp first, and one that yt-dlp can't list goes to the next tool whole.
+
+How each one runs (`build_other_args`):
+
+| Tool | Arguments | Files |
+| --- | --- | --- |
+| gallery-dl | `--config-ignore --no-colors -o output.mode=pipe -d <folder>`, plus `--cookies-from-browser`, and with Audio only `--filter "extension not in (...pictures...)"` | The paths it prints, one per line. `# path` is a file it already had. Exit code 64 means it has no extractor for the link. |
+| Instaloader | `--dirname-pattern <folder>/Instagram/{profile} --filename-pattern {date_utc}_UTC_{shortcode} --no-metadata-json --no-captions --no-video-thumbnails --no-profile-pic`, plus `--load-cookies`, `--stories-only` for a stories link and `--no-pictures` with Audio only. The target is `-<shortcode>` for a post and the account name for a profile. | New or changed files under `<folder>/Instagram` |
+| you-get | `--no-caption -o <folder>`, plus `--playlist` with playlists on | New files in `<folder>` |
+
+Without conversion or Audio only, `<folder>` is the Save to folder itself, so each tool skips the files it already saved there. Otherwise it's the temp folder: every video is converted (`Job._convert`) or has its sound saved (`build_audio_command`) into the same folders inside Save to, and pictures are moved there as they are, or left out with Audio only. If the tool fails partway, the files it finished are still converted and moved. Audio language, Burn in subtitles and Only part of the video don't apply, and the log says so.
+
+They run with the Python ClipClaw runs on (`python.exe` rather than `pythonw.exe` on Windows), from their own folder, through `extras.LAUNCHER`: `python -s -W ignore::RuntimeWarning:runpy -c <launcher> <pylib> <module> <args>`. The launcher adds `pylib` with `site.addsitedir`, so `.pth` files there work, and runs the module with `runpy`. you-get's warnings about dukpy (which it needs for YouTube only) and its colour codes are left out of the log.
+
+`tests/test_other_downloaders.py` checks the chains, the arguments, the install and update steps, and runs stand-in tools to check the hand-over between tools, the files that are found, the folders they end up in and Audio only.
+
 ### Playlists and channels
 
 With **Download whole playlists and channels** on, ClipClaw first asks yt-dlp for the list of videos, then downloads them one by one. The status line shows `[3/12]` and each video can fail, be cancelled or be retried on its own. This adds a few seconds per link, because every link is read twice, so leave it off when you're only downloading single videos.
@@ -216,6 +247,7 @@ With **Download whole playlists and channels** on, ClipClaw first asks yt-dlp fo
 Some videos only play when you're signed in: age-restricted YouTube videos, members-only videos, and paywalled News Corp videos. Sign in to the site in your browser, tick **Use cookies from** and pick that browser, and yt-dlp reads your cookies from it. While the box is unticked, no cookies are used.
 
 - Firefox works best on every system.
+- gallery-dl and Instaloader read the same browser. you-get doesn't take cookies.
 - On Windows, Chrome, Edge and other Chromium browsers lock and encrypt their cookies in a way yt-dlp often can't read. If you see an error about the cookie database or decryption in the log, use Firefox for that site instead.
 - yt-dlp reads the cookies on your own computer and sends them only to the video site. ClipClaw never stores or sends them anywhere.
 
@@ -244,14 +276,35 @@ Every tool is downloaded from its official release channel over HTTPS and checke
 | yt-dlp | [yt-dlp releases](https://github.com/yt-dlp/yt-dlp/releases) | same |
 | deno | [deno releases](https://github.com/denoland/deno/releases) | same |
 | ffmpeg, ffprobe | [yt-dlp/FFmpeg-Builds](https://github.com/yt-dlp/FFmpeg-Builds) | [Martin Riedl's build server](https://ffmpeg.martin-riedl.de) |
+| gallery-dl | [PyPI](https://pypi.org/project/gallery-dl/) | same |
+| you-get | [PyPI](https://pypi.org/project/you-get/) | same |
+| Instaloader | [PyPI](https://pypi.org/project/instaloader/) | same |
 
 deno is there because yt-dlp now needs a JavaScript runtime to download from YouTube.
+
+gallery-dl, you-get and Instaloader are Python programs published only on PyPI for every system, so `extras.py` installs them with pip, from PyPI only:
+
+```
+python -s -m pip install --isolated --index-url https://pypi.org/simple --disable-pip-version-check --no-input --no-warn-script-location --only-binary :all: --target pylib.new -- gallery-dl instaloader
+python -s -m pip install ... --no-deps -- you-get
+python -s -m pip install ... -- browser-cookie3
+```
+
+- pip checks each file against the SHA-256 that PyPI's index gives for it.
+- `--isolated` ignores pip config files and `PIP_*` settings, so nothing can point it at another index. `--only-binary :all:` installs only wheels, so no build script runs.
+- you-get goes in with `--no-deps`: its one dependency, dukpy, is a compiled JavaScript engine for its YouTube extractor, and ClipClaw never sends YouTube to you-get.
+- `browser-cookie3` lets Instaloader's `--load-cookies` read a browser. If it won't install, the log says so and the rest still goes in.
+- Everything goes into `pylib.new`, which replaces `pylib` only once pip has finished. A failed update leaves the old copy working.
+- On each check, ClipClaw asks PyPI's JSON API for the newest version of each one and compares it with the `.dist-info` folders in `pylib`. pip only runs when one is missing or out of date.
+- If the Python ClipClaw runs on has no pip (some Linux system Pythons), the three show as missing and yt-dlp gets every link.
 
 They're installed in your user folder, not system-wide:
 
 - Windows: `%LOCALAPPDATA%\clipclaw\bin`
 - macOS: `~/Library/Application Support/clipclaw/bin`
 - Linux: `~/.local/share/clipclaw/bin`
+
+gallery-dl, you-get and Instaloader go in `pylib` next to `bin`.
 
 If you're offline when the app opens, it keeps using the copies it already has. On platforms with no official build (for example 32-bit ARM Linux), it uses whatever is on your `PATH`.
 
@@ -340,6 +393,13 @@ How the Options box keeps to that, in `App._fit_options` in `gui.py`:
 - Its first column and the first column above are set to the same `minsize`, worked out from each side's own widgets whether the section is open or not, so the second columns start in the same place. The third column above isn't matched to the advanced one: it stays as close as its own widgets allow, open or closed.
 - An empty frame (`adv_room`) that's never hidden is kept as wide as Advanced options, so the Options box has room for it while it's closed. Column 2 of the Options box takes any spare width, so the first two columns stay as narrow as their widgets.
 - The live stream hints and the "On: ..." summary get a `wraplength` from that width, so they wrap instead of widening the window.
+
+Two more things keep the window from widening:
+
+- The tool names beside the links (`route_text`) sit in a read-only Text box of `ROUTE_CHARS` (18) characters, enough for "Instaloader/yt-dlp". The links box is 80 minus 19 characters wide, so together they take no more than the 80 characters the links box used to have. `_show_routes` refreshes it whenever the links, Live stream or the tick box change, and it scrolls with the links box.
+- The version and message of each tool in the Tools box wrap to the width the links and Options boxes ask for (`_wrap_tool_labels`), so a long error from pip makes the box taller, never wider. It goes by what those boxes ask for rather than the window's actual width, since the window can be wider than it asks to be (its minimum size) and wrapping to that would make it ask for more.
+
+`tests/test_layout.py` checks both: pasting links of every kind moves nothing, and a long message for every tool leaves the width alone.
 
 When you add a section that folds out, give it its own frame, reserve its width the same way, wrap any long text to the width that's already there, and add it to `tests/test_layout.py`.
 
