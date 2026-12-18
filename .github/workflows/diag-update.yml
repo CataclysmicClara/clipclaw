@@ -1,0 +1,59 @@
+name: Diagnose update path
+on:
+  push:
+    branches: [claude/project-thread-qg1rla]
+    paths: [.github/workflows/diag-update.yml]
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: windows-latest
+    env:
+      CLIPCLAW_NONINTERACTIVE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: py
+        with:
+          python-version: "3.14"
+      - name: Install 0.2.13 with pipx
+        shell: pwsh
+        run: |
+          python -m pip install -q pipx
+          python -m pipx install clipclaw==0.2.13
+          python -m pipx runpip clipclaw show clipclaw | Select-String Version
+      - name: Run update path several ways
+        shell: pwsh
+        run: |
+          $d = Invoke-RestMethod https://pypi.org/pypi/clipclaw/json
+          $ver = $d.info.version
+          $whl = ($d.urls | Where-Object { $_.packagetype -eq 'bdist_wheel' } | Select-Object -First 1).url
+          $pyexe = (python -c "import sys;print(sys.executable)").Trim()
+          $pydir = Split-Path $pyexe
+          New-Item -ItemType Directory -Force "C:\Users\Test Space" | Out-Null
+          cmd /c mklink /J "C:\Users\Test Space\Py" "$pydir"
+          $spacepy = "C:\Users\Test Space\Py\python.exe"
+          New-Item -ItemType Directory -Force "C:\Users\Test Space\Temp" | Out-Null
+          $plain = Join-Path $env:RUNNER_TEMP "install-clipclaw.bat"
+          $spaced = "C:\Users\Test Space\Temp\install-clipclaw.bat"
+          Copy-Item install-clipclaw.bat $plain
+          Copy-Item install-clipclaw.bat $spaced
+          $cases = @(
+            @{n="A plain py, plain bat"; py=$pyexe; bat=$plain; dbg="0"},
+            @{n="B spaced py, plain bat"; py=$spacepy; bat=$plain; dbg="0"},
+            @{n="C plain py, spaced bat"; py=$pyexe; bat=$spaced; dbg="0"},
+            @{n="D spaced py, spaced bat, echo on"; py=$spacepy; bat=$spaced; dbg="1"}
+          )
+          foreach ($c in $cases) {
+            Write-Host "================ $($c.n) ================"
+            python -m pipx install --force clipclaw==0.2.13 | Out-Null
+            $env:CLIPCLAW_UPDATE = "1"
+            $env:CLIPCLAW_PY = $c.py
+            $env:CLIPCLAW_OFFERED_VERSION = $ver
+            $env:CLIPCLAW_OFFERED_WHEEL = $whl
+            $env:CLIPCLAW_DEBUG = $c.dbg
+            $out = cmd /d /s /c "`"`"$($c.bat)`"`"" 2>&1 | Out-String
+            Write-Host $out
+            $got = ((python -m pipx runpip clipclaw show clipclaw) | Select-String '^Version:').ToString()
+            Write-Host "RESULT $($c.n): $got (offered $ver)"
+          }
