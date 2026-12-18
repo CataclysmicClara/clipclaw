@@ -113,8 +113,10 @@ if errorlevel 1 (
 echo.
 echo === Step 3 of 6: ClipClaw ===
 :install_clipclaw
-rem CLIPCLAW_PACKAGE (set by CI or by hand) installs exactly that.
+rem CLIPCLAW_PACKAGE (set by CI or by hand) installs exactly that. Say so,
+rem because it skips the PyPI lookup and can pin an old version.
 if defined CLIPCLAW_PACKAGE (
+    echo CLIPCLAW_PACKAGE is set, so installing exactly: !CLIPCLAW_PACKAGE!
     "!PY!" -m pipx install --force "!CLIPCLAW_PACKAGE!" --pip-args=--no-cache-dir
     if errorlevel 1 goto fail
     goto clipclaw_installed
@@ -228,6 +230,10 @@ choice /c YN /m "Start ClipClaw now"
 rem Either answer is the last thing the installer needs, so close the window
 rem straight away instead of pausing for another key press.
 if errorlevel 2 exit /b 0
+rem ClipClaw inherits this window's environment. Clear the installer's own
+rem settings first: a CLIPCLAW_PACKAGE passed on to the app would reach the
+rem next update and reinstall the same version.
+for %%v in (CLIPCLAW_PACKAGE CLIPCLAW_UPDATE CLIPCLAW_PY CLIPCLAW_OFFERED_VERSION CLIPCLAW_OFFERED_WHEEL CLIPCLAW_TEST_PYPI_JSON CLIPCLAW_TEST_NO_PYTHON CLIPCLAW_DEBUG) do set "%%v="
 start "" clipclaw
 exit /b 0
 

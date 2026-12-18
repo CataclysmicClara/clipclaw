@@ -562,6 +562,14 @@ gallery-dl, you-get and Instaloader are Python programs that are only published 
 
 **The installer said "pip's package index gave" an older version.** The installer couldn't read PyPI's release list, so it fell back to pip's package index, and the index hadn't caught up with the newest release yet. Your copy still works. Run `install-clipclaw.bat` again in about 10 minutes, or press **Update** in ClipClaw when it offers the new version.
 
+**Update keeps reinstalling the version I already have.** On Windows, the installer window shows "ClipClaw 0.2.13 is installed" (or whatever version you're on) instead of the new one. This can happen with ClipClaw 0.2.14 and older when you opened ClipClaw by answering Y to "Start ClipClaw now" at the end of an install. ClipClaw then carried a setting from that install window that pinned the old version. To get past it once:
+
+1. Close ClipClaw.
+2. Open it from the Start menu or your desktop shortcut.
+3. Press **Update** when it offers the new version.
+
+Versions after 0.2.14 don't pass that setting on, so this only needs doing once. If it still happens after step 3, open PowerShell and run `[Environment]::GetEnvironmentVariable("CLIPCLAW_PACKAGE", "User")`. If that prints anything, someone set it on purpose. Remove it in Settings under "Edit environment variables for your account".
+
 **Can I stop ClipClaw checking for its own updates?** Yes. Set the environment variable `CLIPCLAW_NO_SELF_UPDATE` to `1` before starting it. The Tools box then says "Update check turned off". The helper tools still update.
 
 ## Opening this guide
