@@ -235,3 +235,79 @@ def test_pixiv_sign_in_note_moves_nothing(window, scaling, monkeypatch, tmp_path
     right = app.opt_box.winfo_rootx() + app.opt_box.winfo_width()
     for w in (app.pixiv_btn, app.pixiv_note):
         assert w.winfo_rootx() + w.winfo_width() <= right
+
+
+@pytest.mark.parametrize("fold", ("advanced", "live", "tools"))
+def test_window_holds_still_while_a_section_folds(window, fold, monkeypatch):
+    """On Windows the window stops repainting before a section folds out
+    or away and repaints once, after the new layout and window size are
+    in place, so the half-finished layout in between never shows."""
+    from clipclaw import gui
+
+    root, app = window(1.333)
+    root.update()
+    calls = []
+    monkeypatch.setattr(gui, "set_redraw", lambda hwnd, on: calls.append(("redraw", on)))
+    monkeypatch.setattr(gui, "repaint", lambda hwnd: calls.append(("repaint",)))
+    app.win_redraw = True
+    toggles = {
+        "advanced": lambda on: app._show_advanced(on),
+        "live": lambda on: (app.live_var.set(on), app._toggle_live()),
+        "tools": lambda on: app._show_tools_box(on),
+    }
+    toggle = toggles[fold]
+
+    def settle():
+        root.after(gui.THAW_MS * 3)
+        root.update()
+
+    toggle(False)
+    settle()
+    assert app.thaw_id is None
+    calls.clear()
+
+    seen = []
+    real_geometry = root.geometry
+    monkeypatch.setattr(root, "geometry", lambda *a: (seen.append(list(calls)), real_geometry(*a))[1])
+    toggle(True)
+    # Frozen before anything moved, and still frozen when the window grows.
+    assert calls == [("redraw", False)]
+    assert seen == [[("redraw", False)]]
+    # A second section moving before the repaint waits for it too.
+    toggle(False)
+    assert calls == [("redraw", False)]
+    settle()
+    assert calls == [("redraw", False), ("redraw", True), ("repaint",)]
+    assert app.thaw_id is None
+
+
+def test_no_freeze_off_windows(window, monkeypatch):
+    from clipclaw import gui
+
+    root, app = window(1.333)
+    monkeypatch.setattr(gui, "set_redraw", lambda hwnd, on: pytest.fail("froze off Windows"))
+    app.win_redraw = False
+    app._show_advanced(not app.adv_shown)
+    assert app.thaw_id is None
+
+
+@pytest.mark.skipif(not __import__("sys").platform.startswith("win"), reason="Windows only")
+def test_real_freeze_on_windows(window):
+    """The real WM_SETREDRAW calls: the window counts as hidden to Windows
+    while frozen, and is back once it repaints."""
+    import ctypes
+
+    from clipclaw import gui
+
+    root, app = window(1.333)
+    root.update()
+    visible = ctypes.windll.user32.IsWindowVisible
+    hwnd = root.winfo_id()
+    assert visible(hwnd)
+    app._show_advanced(not app.adv_shown)
+    assert app.thaw_id is not None
+    assert not visible(hwnd)
+    root.after(gui.THAW_MS * 3)
+    root.update()
+    assert app.thaw_id is None
+    assert visible(hwnd)

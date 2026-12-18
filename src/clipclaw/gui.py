@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import os
 import queue
 import struct
@@ -52,6 +53,10 @@ from .settings import (
 )
 
 POLL_MS = 80
+# How long the window holds still after a section folds out or away
+# before it repaints in one go (see App._freeze_redraw). Long enough for
+# Tk to fit everything into the new window size, too short to notice.
+THAW_MS = 40
 # Characters next to each link for the tool it goes to, "Instaloader/yt-dlp".
 ROUTE_CHARS = 18
 
@@ -152,6 +157,10 @@ class App:
         # names next to the links.
         self.extras_installed = set(extras.available())
         self.pixiv_dlg: Optional[tk.Toplevel] = None
+        # While a section folds out or away on Windows, the window doesn't
+        # repaint (see _freeze_redraw). The pending repaint, if any.
+        self.win_redraw = sys.platform.startswith("win")
+        self.thaw_id: Optional[str] = None
 
         root.title(f"ClipClaw {__version__}")
         self._set_icon()
@@ -723,6 +732,7 @@ class App:
         if not resize:
             change()
             return
+        self._freeze_redraw()
         self.root.update_idletasks()
         before = self.main.winfo_reqheight()
         # Measured before the change: while the window has never been
@@ -741,6 +751,42 @@ class App:
         # Wider too, if the section needs it.
         width = max(width, self.root.winfo_reqwidth())
         self.root.geometry(f"{width}x{max(new_height, 300)}")
+
+    def _freeze_redraw(self) -> None:
+        """Stop the window repainting until a section has finished folding
+        out or away, then repaint it in one go THAW_MS later.
+
+        On Windows every widget is a window of its own, and Windows
+        repaints each one as soon as it moves. Showing a section lays
+        everything out again inside the old window size first, and only
+        then does the window grow, so for a moment you'd see widgets
+        squashed together, drawn twice or cut off. WM_SETREDRAW keeps the
+        old picture on screen while that happens. Elsewhere it does
+        nothing: the window there already repaints in one go."""
+        if not self.win_redraw:
+            return
+        if self.thaw_id is None:
+            try:
+                set_redraw(self.root.winfo_id(), False)
+            except Exception:
+                return
+        else:
+            # Another section moved while frozen: wait for that one too.
+            self.root.after_cancel(self.thaw_id)
+        self.thaw_id = self.root.after(THAW_MS, self._thaw_redraw)
+
+    def _thaw_redraw(self) -> None:
+        """Let the window repaint again, and repaint all of it."""
+        self.thaw_id = None
+        try:
+            # Anything still waiting to be laid out goes first, unseen.
+            self.root.update_idletasks()
+        finally:
+            try:
+                set_redraw(self.root.winfo_id(), True)
+                repaint(int(self.root.wm_frame(), 16))
+            except Exception:
+                pass
 
     def _update_tools_flags(self) -> None:
         """While the tools are hidden, flag any that are missing (red) or
@@ -1938,6 +1984,36 @@ def _and(names: List[str]) -> str:
     if len(names) < 3:
         return " and ".join(names)
     return ", ".join(names[:-1]) + " and " + names[-1]
+
+
+WM_SETREDRAW = 0x000B
+RDW_INVALIDATE, RDW_ERASE, RDW_ALLCHILDREN, RDW_FRAME = 0x0001, 0x0004, 0x0080, 0x0400
+
+
+@functools.lru_cache(maxsize=None)
+def _user32():
+    """user32.dll with argument types set, on a copy of its own so other
+    ctypes users see the defaults."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32")
+    user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.SendMessageW.restype = ctypes.c_ssize_t
+    user32.RedrawWindow.argtypes = [wintypes.HWND, ctypes.c_void_p, wintypes.HANDLE, wintypes.UINT]
+    user32.RedrawWindow.restype = wintypes.BOOL
+    return user32
+
+
+def set_redraw(hwnd: int, on: bool) -> None:
+    """Windows only: let a window and the widgets in it repaint, or stop
+    them. While stopped, the screen keeps showing what was there."""
+    _user32().SendMessageW(hwnd, WM_SETREDRAW, 1 if on else 0, 0)
+
+
+def repaint(hwnd: int) -> None:
+    """Windows only: repaint a window, its frame and every widget in it."""
+    _user32().RedrawWindow(hwnd, None, None, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME)
 
 
 def main() -> None:

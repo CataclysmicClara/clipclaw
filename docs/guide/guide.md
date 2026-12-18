@@ -103,7 +103,7 @@ Tick **Audio only** to save just the sound. Conversion, subtitles and the qualit
 
 ### Live stream
 
-Tick **Live stream** to record a stream that's live now, or one that's about to start. Its choices fold out under it, and the window gets taller to fit them. Nothing above them moves and the window doesn't get wider. Untick it and they fold away again. The box is off every time you open the app, but the choices under it are remembered.
+Tick **Live stream** to record a stream that's live now, or one that's about to start. Its choices fold out under it, and the window gets taller to fit them. Nothing above them moves and the window doesn't get wider. Untick it and they fold away again. Either way the window changes in one step. The box is off every time you open the app, but the choices under it are remembered.
 
 ![Live stream ticked, with its choices folded out](screenshots/live-stream.png)
 
@@ -166,7 +166,7 @@ A recording runs until the stream ends or you press **Stop recording** (see belo
 
 ### Show advanced options
 
-Press **Show advanced options** to open five more options. The window grows taller to fit them, and the button changes to **Hide advanced options**. Nothing above them moves and the window doesn't get wider, because the Options box always keeps room for them. Their boxes start in line with the choices above. ClipClaw remembers whether you left it open.
+Press **Show advanced options** to open five more options. The window grows taller to fit them, and the button changes to **Hide advanced options**. Nothing above them moves and the window doesn't get wider, because the Options box always keeps room for them. Their boxes start in line with the choices above. The window changes in one step, so you never see the options half laid out. ClipClaw remembers whether you left it open.
 
 ![Advanced options open](screenshots/advanced-open.png)
 
@@ -437,7 +437,7 @@ Every time you open ClipClaw, it first checks for a new version of itself, then 
 
 ### Show tools and versions
 
-The list of tools is hidden to keep the window small. Press **Show tools and versions** at the top left to open the Tools box, and the button changes to **Hide tools and versions**. The window grows taller to fit the list. ClipClaw remembers whether you left it open.
+The list of tools is hidden to keep the window small. Press **Show tools and versions** at the top left to open the Tools box, and the button changes to **Hide tools and versions**. The window grows taller to fit the list, in one step. ClipClaw remembers whether you left it open.
 
 ![The Tools box open, with every tool up to date](screenshots/tools-open.png)
 
