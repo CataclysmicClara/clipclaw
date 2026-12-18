@@ -453,6 +453,8 @@ Two more things keep the window from widening:
 
 `tests/test_layout.py` checks both: pasting links of every kind moves nothing, and a long message for every tool leaves the width alone.
 
+On Windows, every widget is a window of its own, and Windows repaints each one the moment it moves. `_resize_around` shows or hides the section, which first lays everything out again inside the old window size, and only then grows or shrinks the window. Painted as it happened, that showed for a moment as widgets squashed into the old size, drawn twice or cut off. So on Windows `_resize_around` calls `_freeze_redraw` first. It sends `WM_SETREDRAW` FALSE to the Tk window inside the frame (`winfo_id()`), which keeps the old picture on screen while widgets move. `_thaw_redraw` runs `THAW_MS` (40 ms) later, after Tk has fitted everything into the new window size. It lays out anything still waiting, sends `WM_SETREDRAW` TRUE and calls `RedrawWindow` on the frame (`wm frame`) with `RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME`, so the new layout appears in one go. If a second section moves before then, the repaint waits for that one too. On macOS and Linux it does nothing. `test_window_holds_still_while_a_section_folds` checks that each section freezes the window before anything moves, that it's still frozen when the window changes size, and that it repaints exactly once.
+
 When you add a section that folds out, give it its own frame, reserve its width the same way, wrap any long text to the width that's already there, and add it to `tests/test_layout.py`.
 
 ### Releasing
