@@ -70,8 +70,15 @@ COOKIE_HELPER = "browser-cookie3"
 # starts with the current folder, which is lib_dir() itself (the folder
 # Job._popen runs it in), and site.addsitedir reads its .pth files too,
 # which pywin32 on Windows needs.
+#
+# you-get loads every one of its site modules on start, and its YouTube
+# module quits the whole program, quietly and with exit code 0, when dukpy
+# isn't there. ClipClaw installs you-get without dukpy (see Extra.no_deps)
+# and never sends it YouTube links, so the launcher hands you-get an empty
+# stand-in for dukpy. Without it you-get saves nothing for any link.
 LAUNCHER = (
-    "import runpy,site,sys;l=sys.argv[1];site.addsitedir(l);m=sys.argv[2];"
+    "import runpy,site,sys,types;l=sys.argv[1];site.addsitedir(l);m=sys.argv[2];"
+    "m=='you_get' and sys.modules.setdefault('dukpy',types.ModuleType('dukpy'));"
     "sys.argv=[m]+sys.argv[3:];runpy.run_module(m,run_name='__main__',alter_sys=True)"
 )
 

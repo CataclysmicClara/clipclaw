@@ -1554,7 +1554,7 @@ class App:
             return
         if not self.tools or self.looking_up:
             return
-        url = urls[0]
+        url = router.tidy_url(urls[0])
         snapshot = settings_mod.Settings(**vars(self.settings))
         if not self.cookies_on_var.get():
             snapshot.cookies_browser = ""
