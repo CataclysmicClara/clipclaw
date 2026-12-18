@@ -429,7 +429,7 @@ The tools go in your user folder, so they never touch the rest of the system:
 | macOS | `~/Library/Application Support/clipclaw/bin` |
 | Linux | `~/.local/share/clipclaw/bin` |
 
-gallery-dl, you-get and Instaloader go next to it, in a folder called `pylib` instead of `bin`.
+gallery-dl, you-get and Instaloader go next to it, in a folder called `pylib` instead of `bin`. If your Python has no pip, ClipClaw keeps the pip it downloads in a `pip` folder there too.
 
 ## Keeping tools up to date
 
@@ -473,7 +473,7 @@ Each line in the Tools box shows the installed version and a short status in bra
 | An error message | Amber | The update failed, often because you're offline. ClipClaw keeps using the copy it already has. |
 | No build for ... Install it yourself. | Red | There's no official build and no copy on your PATH. Install that tool yourself. |
 | Any other red message | Red | The tool couldn't be downloaded and there's no copy to fall back on. A long message wraps onto more lines. |
-| pip isn't installed for the Python ClipClaw runs on | Red | gallery-dl, you-get and Instaloader are installed with pip, which your Python doesn't have. yt-dlp still gets every link. Install pip, or untick **Use gallery-dl, you-get and Instaloader when they suit a link better** to clear the flag. |
+| pip isn't installed for the Python ClipClaw runs on, and ClipClaw couldn't download it from PyPI | Red | gallery-dl, you-get and Instaloader are installed with pip. Your Python has no pip, and ClipClaw couldn't fetch its own copy either, usually because you're offline. yt-dlp still gets every link. Press **Check for updates** once you're back online, or untick **Use gallery-dl, you-get and Instaloader when they suit a link better** to clear the flag. |
 
 The ClipClaw line works the same way. It can also say "0.2.6 available" in amber when a newer ClipClaw is out, or "Couldn't check. Are you offline?" if it couldn't reach PyPI.
 
@@ -502,7 +502,11 @@ Every tool comes from its official release page over HTTPS and is checked agains
 
 gallery-dl, you-get and Instaloader are Python programs that are only published on PyPI, the Python package index. ClipClaw asks PyPI for their newest versions, and only when one is newer does it install all three again with pip, from PyPI and nowhere else. pip checks every file against the SHA-256 checksum PyPI publishes for it, and installs only ready-made packages, so nothing is built or run while installing. The new copies go into a fresh folder that replaces the old one only once pip has finished, so a failed update never breaks the copies you have.
 
+Your Python doesn't need pip of its own. If ClipClaw was installed with pipx and you also have uv, pipx sets ClipClaw up without pip. ClipClaw then uses the pip that came with Python, or downloads pip from PyPI, checks it against PyPI's SHA-256 checksum and keeps it in a `pip` folder next to `pylib`. The log says which one it used, for example "Your Python has no pip, so ClipClaw is using the copy that came with Python (pip-26.2.2-py3-none-any.whl)." Nothing is added to the Python ClipClaw runs on.
+
 ## Troubleshooting and common questions
+
+**"Could not update gallery-dl, you-get and Instaloader: pip isn't installed for the Python ClipClaw runs on".** Older versions of ClipClaw needed pip inside the Python they run on, and a pipx install that used uv has none. Update ClipClaw and press **Check for updates**. Newer versions fetch their own pip when your Python has none.
 
 **The Download button stays grey.** ClipClaw hasn't found yt-dlp, ffmpeg or ffprobe yet, and a red flag next to **Show tools and versions** names the missing one. The status line says "yt-dlp, ffmpeg or ffprobe is missing. Check your connection and try again." Connect to the internet and press **Check for updates**.
 

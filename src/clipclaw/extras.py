@@ -16,10 +16,18 @@ tools, and run with the same Python ClipClaw runs on.
 
 A version check is three small requests to PyPI's JSON API. pip only
 runs when one of the three is missing or has a newer version.
+
+Not every Python ClipClaw runs on has pip. pipx builds its environments
+with uv when uv is installed, and uv adds no pip. Then ClipClaw runs pip
+straight from a pip wheel: the one that came with Python (ensurepip's)
+if there is one, or else the newest from PyPI, checked against PyPI's
+SHA-256 and kept in a folder of its own. Nothing is added to the
+environment ClipClaw runs in.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -28,7 +36,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import paths
 
@@ -36,6 +44,7 @@ Log = Callable[[str], None]
 
 PYPI_INDEX = "https://pypi.org/simple"
 PYPI_JSON = "https://pypi.org/pypi/{name}/json"
+NO_PIP = "pip isn't installed for the Python ClipClaw runs on"
 
 
 @dataclass(frozen=True)
@@ -138,9 +147,15 @@ def latest_version(project: str) -> str:
         return str(json.load(resp)["info"]["version"])
 
 
-def pip_command(target: Path, packages: List[str], no_deps: bool = False) -> List[str]:
+# How pip is started, after the Python and -s: python -m pip, or the pip
+# inside a wheel (see pip_runner).
+PIP_MODULE = ("-m", "pip")
+
+
+def pip_command(target: Path, packages: List[str], no_deps: bool = False,
+                runner: Sequence[str] = PIP_MODULE) -> List[str]:
     cmd = [
-        str(python_exe()), "-s", "-m", "pip", "install",
+        str(python_exe()), "-s", *runner, "install",
         "--isolated", "--index-url", PYPI_INDEX,
         "--disable-pip-version-check", "--no-input", "--no-warn-script-location",
         "--only-binary", ":all:", "--target", str(target),
@@ -154,9 +169,10 @@ def _no_window() -> int:
     return getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-def _pip(target: Path, packages: List[str], no_deps: bool = False) -> None:
+def _pip(target: Path, packages: List[str], no_deps: bool = False,
+         runner: Sequence[str] = PIP_MODULE) -> None:
     proc = subprocess.run(
-        pip_command(target, packages, no_deps),
+        pip_command(target, packages, no_deps, runner),
         capture_output=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
         timeout=900, creationflags=_no_window(), cwd=str(target.parent),
         env={**os.environ, "PYTHONIOENCODING": "utf-8"},
@@ -167,17 +183,123 @@ def _pip(target: Path, packages: List[str], no_deps: bool = False) -> None:
         raise RuntimeError(errors[-1] if errors else f"pip exited with code {proc.returncode}")
 
 
-def has_pip() -> bool:
+def _pip_works(runner: Sequence[str]) -> bool:
     try:
         return subprocess.run(
-            [str(python_exe()), "-s", "-m", "pip", "--version"],
+            [str(python_exe()), "-s", *runner, "--version"],
             capture_output=True, stdin=subprocess.DEVNULL, timeout=60, creationflags=_no_window(),
         ).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
 
 
-def install(log: Log) -> None:
+def has_pip() -> bool:
+    """Whether the Python ClipClaw runs on has pip of its own."""
+    return _pip_works(PIP_MODULE)
+
+
+def wheel_runner(wheel: Path) -> List[str]:
+    """Runs pip from inside its wheel: python pip-X.whl/pip. pip supports
+    this, and it's how get-pip and ensurepip start it too."""
+    return [str(wheel / "pip")]
+
+
+def pip_wheel_dir() -> Path:
+    """Where ClipClaw keeps the pip wheel it fetched from PyPI."""
+    return paths.data_dir() / "pip"
+
+
+def _wheel_version(wheel: Path) -> Tuple[int, ...]:
+    match = re.match(r"pip-([0-9.]+)-", wheel.name)
+    return tuple(int(n) for n in match.group(1).split(".") if n) if match else ()
+
+
+def bundled_pip_wheel() -> Optional[Path]:
+    """The pip wheel that came with this Python, for ensurepip, or None.
+    Linux distributions that strip ensurepip/_bundled keep it in
+    /usr/share/python-wheels instead."""
+    places = []
+    try:
+        import ensurepip
+
+        places.append(Path(ensurepip.__file__).parent / "_bundled")
+    except Exception:
+        pass
+    places.append(Path("/usr/share/python-wheels"))
+    for place in places:
+        try:
+            wheels = sorted(place.glob("pip-*-py3-none-any.whl"), key=_wheel_version)
+        except OSError:
+            continue
+        if wheels:
+            return wheels[-1]
+    return None
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(256 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def pypi_pip_wheel(log: Log) -> Path:
+    """The newest pip wheel from PyPI, checked against the SHA-256 PyPI
+    publishes for it. Kept in pip_wheel_dir(), so it's only downloaded
+    again when a newer pip comes out."""
+    from .tools import TIMEOUT, _opener, _request, download
+
+    with _opener().open(_request(PYPI_JSON.format(name="pip")), timeout=TIMEOUT) as resp:
+        data = json.load(resp)
+    files = [f for f in data.get("urls", [])
+             if f.get("packagetype") == "bdist_wheel" and f.get("filename", "").endswith("-py3-none-any.whl")]
+    if not files:
+        raise RuntimeError("PyPI lists no pip wheel")
+    info = files[0]
+    name, url, sha = info["filename"], info["url"], info["digests"]["sha256"].lower()
+    if "/" in name or "\\" in name or not url.startswith("https://"):
+        raise RuntimeError("PyPI's pip entry looks wrong")
+    folder = pip_wheel_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    wheel = folder / name
+    if wheel.is_file() and _sha256(wheel) == sha:
+        return wheel
+    log(f"Downloading pip {data['info']['version']} from PyPI...")
+    part = folder / (name + ".part")
+    try:
+        got = download(url, part, "pip")
+        if got.lower() != sha:
+            raise RuntimeError("the pip download from PyPI didn't match its checksum")
+        os.replace(part, wheel)
+    finally:
+        part.unlink(missing_ok=True)
+    for old in folder.glob("pip-*.whl"):
+        if old != wheel:
+            old.unlink(missing_ok=True)
+    return wheel
+
+
+def pip_runner(log: Log) -> List[str]:
+    """How to start pip: the Python's own pip if it has one, else the pip
+    wheel that came with Python, else one from PyPI."""
+    if has_pip():
+        return list(PIP_MODULE)
+    bundled = bundled_pip_wheel()
+    if bundled and _pip_works(wheel_runner(bundled)):
+        log(f"Your Python has no pip, so ClipClaw is using the copy that came with Python ({bundled.name}).")
+        return wheel_runner(bundled)
+    try:
+        wheel = pypi_pip_wheel(log)
+    except Exception as exc:
+        raise RuntimeError(f"{NO_PIP}, and ClipClaw couldn't download it from PyPI ({exc})") from exc
+    if not _pip_works(wheel_runner(wheel)):
+        raise RuntimeError(f"{NO_PIP}, and the copy ClipClaw downloaded from PyPI won't run")
+    log(f"Your Python has no pip, so ClipClaw is using its own copy ({wheel.name}).")
+    return wheel_runner(wheel)
+
+
+def install(log: Log, runner: Sequence[str] = PIP_MODULE) -> None:
     """Install the newest of all three into a new folder, then swap it in."""
     lib = lib_dir()
     lib.parent.mkdir(parents=True, exist_ok=True)
@@ -187,10 +309,10 @@ def install(log: Log) -> None:
         shutil.rmtree(leftover, ignore_errors=True)
     new.mkdir()
     try:
-        _pip(new, [e.project for e in EXTRAS if not e.no_deps])
-        _pip(new, [e.project for e in EXTRAS if e.no_deps], no_deps=True)
+        _pip(new, [e.project for e in EXTRAS if not e.no_deps], runner=runner)
+        _pip(new, [e.project for e in EXTRAS if e.no_deps], no_deps=True, runner=runner)
         try:
-            _pip(new, [COOKIE_HELPER])
+            _pip(new, [COOKIE_HELPER], runner=runner)
         except Exception as exc:
             log(f"Instaloader can't read browser cookies on this computer ({exc}).")
         if lib.exists():
@@ -225,14 +347,13 @@ def update(log: Log, enabled: bool = True):
             for e in EXTRAS:
                 result[e.tool] = ToolStatus(e.tool, lib, have[e.tool], "ok", "Up to date")
             return result
-        if not has_pip():
-            raise RuntimeError("pip isn't installed for the Python ClipClaw runs on")
+        runner = pip_runner(log)
         log("Installing gallery-dl, you-get and Instaloader with pip...")
         try:
-            install(log)
+            install(log, runner)
         except (OSError, subprocess.TimeoutExpired, RuntimeError) as first_error:
             log(f"pip failed ({first_error}), retrying...")
-            install(log)
+            install(log, runner)
         for e in EXTRAS:
             version = installed_version(e, lib)
             verb = "Updated" if have[e.tool] else "Installed"
