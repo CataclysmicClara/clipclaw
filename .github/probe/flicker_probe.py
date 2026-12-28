@@ -24,6 +24,11 @@ selfupdate.fetch_latest = lambda: (__version__, "")
 tools.update_all = lambda log=print, progress=None, **kw: tools.UpdateResult()
 
 root = tk.Tk()
+# A plain backdrop, so only ClipClaw changes on screen.
+back = tk.Toplevel(root, bg="#808080")
+back.overrideredirect(True)
+back.geometry(f"{root.winfo_screenwidth()}x{root.winfo_screenheight()}+0+0")
+back.update()
 app = gui.App(root)
 root.geometry("+0+0")
 for _ in range(30):
@@ -36,7 +41,8 @@ for _ in range(30):
     time.sleep(0.03)
 
 sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-BOX = (0, 0, min(sw, 1000), sh)
+print(f"PROBE {label} screen {sw}x{sh}, window {root.winfo_width()}x{root.winfo_height()}")
+BOX = (0, 0, min(sw, root.winfo_width() + 40), sh)
 
 
 def grab():
@@ -74,6 +80,7 @@ def film(toggle):
         root.update()
         time.sleep(0.02)
     after = grab()
+    print(f"PROBE {label} window now {root.winfo_width()}x{root.winfo_height()}")
     odd = []
     for ts, f in frames:
         d = min(diff(f, before), diff(f, after))
