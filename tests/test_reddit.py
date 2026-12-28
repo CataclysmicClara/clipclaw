@@ -100,7 +100,56 @@ def test_a_page_without_the_post_gives_nothing(plugin):
     assert plugin.read_page(page(post_id="other12"), "1yn4fd9") is None
 
 
-def _reddit(plugin, monkeypatch, error, webpage):
+EMBED = "https://embed.reddit.com/r/Stationeers/comments/1yn4fd9/?embed=true"
+CHALLENGE = '<html><form method="GET"><input name="js_challenge" value="1"></form></html>'
+PACKAGED = (
+    "{&quot;playbackMp4s&quot;:{&quot;permutations&quot;:["
+    "{&quot;source&quot;:{&quot;url&quot;:&quot;https://packaged-media.redd.it/abc123def4567/pb/m2-res_480p.mp4?m=D&amp;v=1&quot;,"
+    "&quot;dimensions&quot;:{&quot;width&quot;:854,&quot;height&quot;:480}}},"
+    "{&quot;source&quot;:{&quot;url&quot;:&quot;https://packaged-media.redd.it/abc123def4567/pb/m2-res_720p.mp4?m=D&amp;v=1&quot;,"
+    "&quot;dimensions&quot;:{&quot;width&quot;:1280,&quot;height&quot;:720}}}]}}"
+)
+
+
+def test_embed_page_gives_the_ready_made_mp4s(plugin):
+    found = plugin.read_embed(f'<shreddit-player poster="a>b" packaged-media-json="{PACKAGED}"></shreddit-player>')
+    assert found["video"] == "abc123def4567"
+    assert [(f["height"], f["url"][-8:]) for f in found["packaged"]] == [(480, "?m=D&v=1"), (720, "?m=D&v=1")]
+
+
+def test_embed_page_gives_the_signed_playlist(plugin):
+    found = plugin.read_embed(f'<a href="https://v.redd.it/abc123def4567">x</a><video src="{SIGNED}"></video>')
+    assert (found["video"], found["src"]) == ("abc123def4567", SIGNED.replace("&amp;", "&"))
+
+
+def test_embed_page_gives_pictures(plugin):
+    found = plugin.read_embed('<img src="https://preview.redd.it/my-first-time-v0-aaa111.jpg?width=640&amp;s=1">')
+    assert found["pictures"] == ["https://i.redd.it/aaa111.jpg"]
+    assert found["video"] is None
+
+
+@pytest.mark.parametrize("attribute", [None, "", "x", "[]", "{}", '{"playbackMp4s":{"permutations":[1,{"source":{}}]}}'])
+def test_odd_packaged_media_is_ignored(plugin, attribute):
+    assert plugin.packaged_formats(attribute) == []
+
+
+def test_the_log_says_what_reddit_sent(plugin):
+    assert plugin.read_embed(CHALLENGE) is None
+    assert plugin.what_came(CHALLENGE) == "a robot check"
+    assert "blocked" in plugin.what_came("You've been blocked by network security.")
+    assert plugin.what_came("<title>Hello &amp; you</title>") == 'a page called "Hello & you" (30 characters)'
+    assert plugin.what_came(False) == "nothing"
+
+
+def test_the_embed_page_comes_first(plugin, monkeypatch):
+    ie, asked = _reddit(plugin, monkeypatch, YTDLP_REFUSED, CHALLENGE, embed=f'<video src="{SIGNED}"></video>')
+    info = ie._real_extract(POST)
+    assert asked == [EMBED]
+    # The page has no title, so it comes from the link.
+    assert (info["id"], info["title"]) == ("abc123def4567", "My first time")
+
+
+def _reddit(plugin, monkeypatch, error, webpage, embed=False):
     import yt_dlp
     from yt_dlp.utils import ExtractorError
 
@@ -112,14 +161,14 @@ def _reddit(plugin, monkeypatch, error, webpage):
                         lambda ie, vid, display, signed=None: ([{"url": signed or vid, "format_id": "x"}], {}))
     ie = plugin.ClipClawRedditIE(yt_dlp.YoutubeDL({"quiet": True}))
     asked = []
-    monkeypatch.setattr(ie, "_download_webpage", lambda url, *a, **k: asked.append(url) or webpage)
+    monkeypatch.setattr(ie, "_download_webpage", lambda url, *a, **k: asked.append(url) or (embed if "embed." in url else webpage))
     return ie, asked
 
 
 def test_refused_post_is_read_from_its_page(plugin, monkeypatch):
-    ie, asked = _reddit(plugin, monkeypatch, YTDLP_REFUSED, page())
+    ie, asked = _reddit(plugin, monkeypatch, YTDLP_REFUSED, page(), embed="<html></html>")
     info = ie._real_extract(POST)
-    assert asked == ["https://www.reddit.com/r/Stationeers/comments/1yn4fd9/"]
+    assert asked == [EMBED, "https://www.reddit.com/r/Stationeers/comments/1yn4fd9/"]
     assert (info["id"], info["display_id"]) == ("abc123def4567", "1yn4fd9")
     assert (info["uploader"], info["channel_id"], info["like_count"]) == ("someone", "Stationeers", 12)
     assert info["timestamp"] == 1797761472
@@ -242,6 +291,30 @@ def test_a_failed_reddit_link_says_what_to_do(tmp_path, monkeypatch, ytdlp, gall
     assert "issues/7271" not in str(exc.value)
 
 
+def test_reddit_is_tried_without_cookies_that_cant_be_read(tmp_path, monkeypatch):
+    """The log used to say "untick Use cookies from" after that had already
+    failed, and "use Firefox cookies" after that had failed too."""
+    logs, browsers = [], []
+    job = _job(tmp_path, logs, "firefox")
+
+    def ytdlp(*args):
+        browsers.append(job.settings.cookies_browser)
+        if job.settings.cookies_browser:
+            raise RuntimeError(NO_FIREFOX)
+        return [tmp_path / "x.mp4"]
+
+    monkeypatch.setattr(job, "_run_ytdlp", ytdlp)
+    assert job.run(POST) == [tmp_path / "x.mp4"]
+    assert browsers == ["firefox", ""]
+    assert job.settings.cookies_browser == "firefox"
+    # Other sites may need the cookies, so they aren't tried without.
+    browsers.clear()
+    with pytest.raises(RuntimeError, match="found no Firefox cookies"):
+        job.run("https://www.youtube.com/watch?v=x")
+    assert browsers == ["firefox"]
+    assert "ntick" not in signin.explain(NO_FIREFOX, POST, "firefox")
+
+
 def test_cookie_errors_are_explained_for_every_site():
     text = signin.explain(CHROME_LOCKED, "https://www.youtube.com/watch?v=x", "chrome")
     assert "sign in to the site in Firefox" in text
@@ -261,7 +334,9 @@ def test_other_errors_stay_as_they_are(tmp_path, monkeypatch):
 
 def test_the_log_reads_well():
     assert describe("[Reddit+clipclaw] Extracting URL: https://x") == "Looking up the link on Reddit."
-    assert "public page" in describe("[Reddit+clipclaw] 1yn4fd9: Reading the post's public web page")
+    assert "other websites" in describe("[Reddit+clipclaw] 1yn4fd9: Reading the post's embed page")
+    said = "No video or pictures in the embed page. Reddit sent a robot check."
+    assert describe(f"[Reddit+clipclaw] 1yn4fd9: {said}") == said
 
 
 @pytest.mark.skipif(os.name == "nt", reason="runs yt-dlp from this Python")

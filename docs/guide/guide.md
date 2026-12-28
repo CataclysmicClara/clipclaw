@@ -286,15 +286,17 @@ Some Pixiv works marked R-18 only show up for a signed-in browser. To get those 
 
 ### Reddit
 
-Paste the post's link, such as `reddit.com/r/videos/comments/...`. In 2026 Reddit stopped giving a post's details to visitors who aren't signed in. When that happens, ClipClaw reads the post's public web page instead, and the log says "Reddit wants a sign-in for the post's details, so reading its public page instead." If the post has a video, yt-dlp saves it. If it has pictures, gallery-dl saves them into `reddit` and a folder for the subreddit.
+Paste the post's link, such as `reddit.com/r/videos/comments/...`. In 2026 Reddit stopped giving a post's details to visitors who aren't signed in. When that happens, ClipClaw reads the page Reddit makes for other websites to show the post in, and the log says "Reddit wants a sign-in for the post's details, so reading the page it makes for other websites." If that has nothing, it tries the post's ordinary web page. If the post has a video, yt-dlp saves it. If it has pictures, gallery-dl saves them into `reddit` and a folder for the subreddit.
 
-Reddit sometimes refuses the public page too. The log then says "Reddit only shows this post to people who are signed in, or it's turning away your connection." To get the post anyway:
+Reddit sometimes refuses those pages too, and the log says what it sent, such as "a robot check". ClipClaw doesn't get around robot checks. The download then fails with "Reddit only shows this post to people who are signed in, or it's turning away your connection." To get the post anyway:
 
 1. Install Firefox if you don't have it, and sign in to Reddit in it.
 2. In ClipClaw, open the advanced options, tick **Use cookies from** and pick Firefox.
 3. Press **Retry failed**.
 
-Private and quarantined subreddits always need this, with an account that can open them.
+If ClipClaw can't read the cookies you picked, it tries the Reddit link without them before it gives up.
+
+Private and quarantined subreddits always need a sign-in, with an account that can open them.
 
 You can also paste a direct video link, such as `v.redd.it/abc123def4567`. These don't need a sign-in, but the quality may stop at 720p, and the file is called "Reddit video" with the video's code, because the link carries no title.
 

@@ -27,6 +27,12 @@ _MISSING = re.compile(r"could not find \w+ cookies database|Unable to find \w+ c
 _REDDIT = ("Account authentication is required", "unable to access the Reddit API", "blocked by network security")
 
 
+def cookies_unreadable(error: str) -> bool:
+    """Whether error says the browser's cookies couldn't be read at all, so
+    the site was never asked."""
+    return bool(_MISSING.search(error) or _LOCKED.search(error))
+
+
 def _firefox_steps(site: str, retry: str) -> str:
     return f"sign in to {site} in Firefox, open Advanced options, tick Use cookies from and pick Firefox. {retry}"
 
@@ -60,6 +66,4 @@ def explain(error: str, url: str, browser: str = "", retry: str = RETRY) -> Opti
         )
     else:
         return None
-    if reddit:
-        text += " Or untick Use cookies from: many Reddit videos download without signing in."
     return text

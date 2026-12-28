@@ -14,7 +14,7 @@ import signal
 import subprocess
 import tempfile
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -1785,7 +1785,23 @@ class Job:
         for n, step in enumerate(steps):
             try:
                 if step.tool == router.YTDLP:
-                    return self._run_ytdlp(url, out_dir, whole_playlist)
+                    try:
+                        return self._run_ytdlp(url, out_dir, whole_playlist)
+                    except RuntimeError as exc:
+                        # yt-dlp stops before it asks the site. Many Reddit
+                        # posts don't need the cookies, so ask without them.
+                        if not (router.is_reddit(url) and signin.cookies_unreadable(str(exc))):
+                            raise
+                        unreadable = exc
+                    self.log("Couldn't read the cookies, so trying Reddit without them.")
+                    settings = self.settings
+                    self.settings = replace(settings, cookies_browser="")
+                    try:
+                        return self._run_ytdlp(url, out_dir, whole_playlist)
+                    except RuntimeError as exc:
+                        raise RuntimeError(f"{unreadable} / {exc}") from exc
+                    finally:
+                        self.settings = settings
                 return self._run_other(step.tool, url, out_dir, pictures)
             except Cancelled:
                 raise
