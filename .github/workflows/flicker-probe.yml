@@ -22,3 +22,4 @@ jobs:
       - run: git worktree add ../main origin/main
       - run: python .github/probe/flicker_probe.py ../main/src main
       - run: python .github/probe/flicker_probe.py src branch
+      - run: python .github/probe/flicker_probe.py src nofreeze nofreeze
