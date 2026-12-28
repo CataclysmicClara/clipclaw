@@ -264,6 +264,22 @@ When gallery-dl still fails, `Job._fetch_other` replaces its last error line wit
 
 `tests/test_pixiv.py` checks the routing, the error messages, that the token only goes to gallery-dl for Pixiv links and never on the command line, the PKCE link, code parsing, the token exchange against a stand-in, the registry handler against a stand-in `winreg`, and the sign-in window end to end. The real exchange with Pixiv can't run in CI.
 
+### Reddit without signing in
+
+In 2026 Reddit stopped serving a post's JSON (`reddit.com/<post>/.json`) to visitors who aren't signed in. yt-dlp's `RedditIE` then ends with "Account authentication is required" ([yt-dlp issue 17856](https://github.com/yt-dlp/yt-dlp/issues/17856)) and gallery-dl with "You've been blocked by network security".
+
+The bundled yt-dlp plugin `clipclaw_reddit.py` works around that:
+
+- `ClipClawRedditIE` overrides `RedditIE` (`plugin_name="clipclaw"`, so yt-dlp tags its lines `[Reddit+clipclaw]`). yt-dlp's own extractor always goes first. Only when it fails with one of the messages in `_REFUSED` does the plugin fetch the post's public page, with yt-dlp's Firefox impersonation. Private and quarantined posts give other messages and stay closed. It doesn't answer CAPTCHAs: if Reddit sends anything but the post, yt-dlp's own error stands.
+- `read_page` finds the `<shreddit-post>` whose `id` is `t3_<post id>` and looks only inside it, so videos in comments and promoted posts don't count. It takes the video from `<shreddit-player src>` (a signed HLS link on `v.redd.it`), or else from the post's `content-href`. A link to another site goes on to yt-dlp's extractor for that site.
+- `video_formats` reads both the HLS playlist and `DASHPlaylist.mpd`. Reddit refuses the unsigned HLS playlist for some videos and still serves the DASH one.
+- `ClipClawVRedditIE` takes `v.redd.it/<id>` links, which otherwise redirect to the post and hit the sign-in.
+- For a post with only pictures, the plugin fails with `PICTURES` and the full-size `i.redd.it` links. `router.reddit_pictures` reads them from the error, and `build_other_args` gives them to gallery-dl in place of the post, with `extractor.directlink.directory` and `.filename` set so they land in `reddit/<subreddit>/<post id> <name>`.
+
+`signin.explain` turns sign-in and cookie failures into what to do next, for every site: a cookie file that's locked or encrypted (Chrome and Edge on Windows), a browser with no cookies on this computer, and Reddit refusing a visitor. `Job.run`, `Job.expand` and `find_languages` use it for the final error. The tools' own lines stay in the log above it.
+
+`tests/test_reddit.py` checks the page reader against stand-in pages, when it's used and when it isn't, the hand-over of pictures and the messages. CI can't count on reaching Reddit, so nothing there downloads from it.
+
 ### Certificate errors
 
 yt-dlp checks HTTPS certificates against its bundled `certifi` list, not the system's. Antivirus HTTPS scanning (Avast, AVG, Kaspersky, ESET, Bitdefender) and many company or school proxies re-sign every site with a root certificate they add to the Windows store only, so yt-dlp fails with `[SSL: CERTIFICATE_VERIFY_FAILED] ... self-signed certificate in certificate chain`. ClipClaw's own update checks and the Python tools (you-get and the rest) use Python's default context, which reads the Windows store, so they aren't affected.
@@ -280,7 +296,7 @@ Some videos only play when you're signed in: age-restricted YouTube videos, memb
 
 - Firefox works best on every system.
 - gallery-dl and Instaloader read the same browser. you-get doesn't take cookies.
-- On Windows, Chrome, Edge and other Chromium browsers lock and encrypt their cookies in a way yt-dlp often can't read. If you see an error about the cookie database or decryption in the log, use Firefox for that site instead.
+- On Windows, Chrome, Edge and other Chromium browsers lock and encrypt their cookies in a way yt-dlp often can't read. ClipClaw spots that and says to use Firefox for that site instead (`signin.explain`).
 - yt-dlp reads the cookies on your own computer and sends them only to the video site. ClipClaw never stores or sends them anywhere.
 
 ### Faster conversion with the graphics card
@@ -295,7 +311,7 @@ It uses the first one that works, for conversions and for cutting clips, and say
 
 ### Extra sites
 
-ClipClaw works with every site yt-dlp supports. It also bundles a yt-dlp plugin for News Corp Australia sites, such as NT News, news.com.au, the Herald Sun and The Daily Telegraph. Their video pages build the player with JavaScript, so yt-dlp can't find the video on its own. Paywalled videos still need a subscription. The user guide ends with a list of every site ClipClaw can download from, sorted by media type (see [The user guide](#the-user-guide)).
+ClipClaw works with every site yt-dlp supports. It also bundles two yt-dlp plugins: one that gets Reddit posts without signing in (see [Reddit without signing in](#reddit-without-signing-in)), and one for News Corp Australia sites, such as NT News, news.com.au, the Herald Sun and The Daily Telegraph. Their video pages build the player with JavaScript, so yt-dlp can't find the video on its own. Paywalled videos still need a subscription. The user guide ends with a list of every site ClipClaw can download from, sorted by media type (see [The user guide](#the-user-guide)).
 
 A note on 50 fps: sources at 25 or 50 fps convert cleanly. A 30 or 60 fps source has frames duplicated or dropped to reach 50, which can look slightly uneven on smooth pans.
 
