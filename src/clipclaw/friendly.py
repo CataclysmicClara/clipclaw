@@ -45,6 +45,7 @@ SITES = {
     "tiktok": "TikTok",
     "facebook": "Facebook",
     "reddit": "Reddit",
+    "v.redd.it": "Reddit",
     "dailymotion": "Dailymotion",
     "abc.net.au:iview": "ABC iview",
     "sbs": "SBS",
@@ -55,7 +56,8 @@ BROWSERS = {"firefox": "Firefox", "chrome": "Chrome", "edge": "Edge", "brave": "
 
 
 def _site(tag: str) -> str:
-    tag = tag.lower()
+    # A site ClipClaw's own yt-dlp plugin adds to is tagged "Reddit+clipclaw".
+    tag = tag.lower().partition("+")[0]
     if tag in SITES:
         return SITES[tag]
     base = tag.split(":")[0]
@@ -108,6 +110,12 @@ _RULES: List[Rule] = [(re.compile(p), f) for p, f in [
      lambda m: "Reading the video's details."),
     (r"\[youtube\] (?:[^:]+: )?\[jsc:(?P<rt>\w+)\] Solving JS challenges",
      lambda m: f"Solving YouTube's download check with {m['rt']}. YouTube scrambles its video links until this is done."),
+    (r"\[(?:Reddit|reddit)(?:\+clipclaw)?\] [^:]+: Reading the post's embed page$",
+     lambda m: "Reddit wants a sign-in for the post's details, so reading the page it makes for other websites."),
+    (r"\[(?:Reddit|reddit)(?:\+clipclaw)?\] [^:]+: Reading the post's public web page$",
+     lambda m: "Trying the post's ordinary web page."),
+    (r"\[(?:Reddit|reddit)(?:\+clipclaw)?\] [^:]+: (?P<t>No video or pictures in the .+)$",
+     lambda m: m["t"]),
     (r"\[(?P<site>[^\]]+)\] [^:]+: Downloading (?:web)?page$",
      lambda m: f"Reading the video's page on {_site(m['site'])}."),
     (r"\[(?P<site>[^\]]+)\] [^:]+: Downloading (?:m3u8 information|MPD manifest|m3u8 manifest)",

@@ -14,11 +14,11 @@ import signal
 import subprocess
 import tempfile
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from . import extras, paths, pixiv, router, subtitles
+from . import extras, paths, pixiv, router, signin, subtitles
 from .tsclean import TsCleaner, clean_file
 from .settings import AUDIO_M4A, QUALITY_MP4, VERTICAL_ROTATE, Settings
 
@@ -327,7 +327,7 @@ def find_languages(tools: Tools, url: str, settings: Settings, timeout: float = 
         if CERT_ERROR in error and not _system_certs.is_set():
             _system_certs.set()  # see CERT_ERROR
             return find_languages(tools, url, settings, timeout)
-        raise RuntimeError(error)
+        raise RuntimeError(signin.explain(error, url, settings.cookies_browser, signin.AGAIN) or error)
     try:
         return parse_languages(json.loads(result.stdout))
     except ValueError as exc:
@@ -1492,9 +1492,12 @@ YOU_GET_PROGRESS_RE = re.compile(r"^\s*(?P<pct>\d+(?:\.\d+)?)% \(")
 INSTALOADER_PROGRESS_RE = re.compile(r"^\[\s*(?P<n>\d+)/\s*(?P<total>\d+)\]")
 
 
-def build_other_args(tool: str, url: str, dest: Path, settings: Settings) -> List[str]:
+def build_other_args(
+    tool: str, url: str, dest: Path, settings: Settings, pictures: Sequence[str] = ()
+) -> List[str]:
     """The arguments for gallery-dl, you-get or Instaloader (see
-    extras.run_command for the rest of the command)."""
+    extras.run_command for the rest of the command). pictures are direct
+    links gallery-dl gets in place of url (see router.reddit_pictures)."""
     cookies = settings.cookies_browser
     if tool == router.GALLERY_DL:
         # --config-ignore, like yt-dlp's --ignore-config: a gallery-dl
@@ -1512,7 +1515,18 @@ def build_other_args(tool: str, url: str, dest: Path, settings: Settings) -> Lis
             args += ["--cookies-from-browser", cookies]
         if settings.audio_only:
             args += ["--filter", f"extension not in {IMAGE_EXTS!r}"]
-        return args + ["--", url]
+        if pictures:
+            # The folder and names gallery-dl would use for the post itself,
+            # as far as the link tells.
+            m = re.search(r"/r/(\w+)/comments/", url)
+            post = re.search(r"/comments/(\w+)", url)
+            folder = ["reddit", m[1]] if m else ["reddit"]
+            prefix = f"{post[1]} " if post else ""
+            args += [
+                "-o", f"extractor.directlink.directory={json.dumps(folder)}",
+                "-o", f"extractor.directlink.filename={prefix}{{filename}}.{{extension}}",
+            ]
+        return args + ["--", *(pictures or [url])]
     if tool == router.YOU_GET:
         args = ["--no-caption", "-o", str(dest)]
         if settings.playlists:
@@ -1683,7 +1697,13 @@ class Job:
         except RuntimeError as exc:
             if len(steps) > 1 and router.passes_on(steps[1], str(exc)):
                 return [(url, False)]  # for the next tool to try
-            raise
+            raise self._explained(url, exc) from exc
+
+    def _explained(self, url: str, exc: Exception) -> Exception:
+        """exc in plain words if it's about signing in or browser cookies
+        (see signin.py), otherwise exc itself."""
+        text = signin.explain(str(exc), url, self.settings.cookies_browser)
+        return RuntimeError(text) if text else exc
 
     def _expand(self, url: str) -> List[Tuple[str, bool]]:
         cmd = build_ytdlp_list_command(self.tools, url, self.settings)
@@ -1755,14 +1775,34 @@ class Job:
         out_dir = Path(self.settings.output_dir).expanduser()
         out_dir.mkdir(parents=True, exist_ok=True)
         if self.live:
-            return self._run_live(url, out_dir)
+            try:
+                return self._run_live(url, out_dir)
+            except RuntimeError as exc:
+                raise self._explained(url, exc) from exc
         steps = self.chain(url)
         errors: List[Tuple[str, Exception]] = []
+        pictures: List[str] = []
         for n, step in enumerate(steps):
             try:
                 if step.tool == router.YTDLP:
-                    return self._run_ytdlp(url, out_dir, whole_playlist)
-                return self._run_other(step.tool, url, out_dir)
+                    try:
+                        return self._run_ytdlp(url, out_dir, whole_playlist)
+                    except RuntimeError as exc:
+                        # yt-dlp stops before it asks the site. Many Reddit
+                        # posts don't need the cookies, so ask without them.
+                        if not (router.is_reddit(url) and signin.cookies_unreadable(str(exc))):
+                            raise
+                        unreadable = exc
+                    self.log("Couldn't read the cookies, so trying Reddit without them.")
+                    settings = self.settings
+                    self.settings = replace(settings, cookies_browser="")
+                    try:
+                        return self._run_ytdlp(url, out_dir, whole_playlist)
+                    except RuntimeError as exc:
+                        raise RuntimeError(f"{unreadable} / {exc}") from exc
+                    finally:
+                        self.settings = settings
+                return self._run_other(step.tool, url, out_dir, pictures)
             except Cancelled:
                 raise
             except Exception as exc:
@@ -1774,10 +1814,14 @@ class Job:
                     break
                 if step.tool != router.YTDLP:
                     self.log(f"{step.tool} failed: {exc}")
-                self.log(f"{step.tool} couldn't download this link, so trying {after.tool}.")
+                pictures = router.reddit_pictures(str(exc)) if after.tool == router.GALLERY_DL else []
+                if pictures:
+                    self.log(f"This post has pictures and no video, so {after.tool} gets the pictures.")
+                else:
+                    self.log(f"{step.tool} couldn't download this link, so trying {after.tool}.")
         if len(errors) == 1:
-            raise errors[0][1]
-        raise RuntimeError(" / ".join(f"{tool}: {exc}" for tool, exc in errors))
+            raise self._explained(url, errors[0][1])
+        raise self._explained(url, RuntimeError(" / ".join(f"{tool}: {exc}" for tool, exc in errors)))
 
     def _run_ytdlp(self, url: str, out_dir: Path, whole_playlist: bool = False) -> List[Path]:
         # ignore_cleanup_errors: on Windows a file can stay locked for a
@@ -1826,7 +1870,7 @@ class Job:
 
     # ---------------------------------------- gallery-dl, you-get, Instaloader
 
-    def _run_other(self, tool: str, url: str, out_dir: Path) -> List[Path]:
+    def _run_other(self, tool: str, url: str, out_dir: Path, pictures: Sequence[str] = ()) -> List[Path]:
         """Download url with gallery-dl, you-get or Instaloader.
 
         Without conversion or Audio only, the files go straight into the
@@ -1846,7 +1890,7 @@ class Job:
         if skipped:
             self.log(f"{' and '.join(skipped)} only work with yt-dlp, so {tool} saves the whole thing.")
         if not (s.converting or s.audio_only):
-            return self._fetch_other(tool, url, out_dir)
+            return self._fetch_other(tool, url, out_dir, pictures)
         with tempfile.TemporaryDirectory(
             prefix=".clipclaw-", dir=out_dir, ignore_cleanup_errors=True
         ) as tmp:
@@ -1854,7 +1898,7 @@ class Job:
             dest = tmpdir / "get"
             dest.mkdir()
             try:
-                files = self._fetch_other(tool, url, dest)
+                files = self._fetch_other(tool, url, dest, pictures)
             except Cancelled:
                 raise
             except Exception:
@@ -1866,10 +1910,10 @@ class Job:
                 raise
             return self._finish_other(files, dest, out_dir, tmpdir)
 
-    def _fetch_other(self, tool: str, url: str, dest: Path) -> List[Path]:
+    def _fetch_other(self, tool: str, url: str, dest: Path, pictures: Sequence[str] = ()) -> List[Path]:
         """Run the tool and return the files it saved in dest."""
         lib = self.tools.extras[tool]
-        cmd = extras.run_command(tool, build_other_args(tool, url, dest, self.settings), lib)
+        cmd = extras.run_command(tool, build_other_args(tool, url, dest, self.settings, pictures), lib)
         # gallery-dl names every file it saves. For the others, look at
         # what's new in the folder they save into.
         watch = (dest / INSTAGRAM_DIR, True) if tool == router.INSTALOADER else (dest, False)

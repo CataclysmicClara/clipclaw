@@ -250,7 +250,7 @@ Some videos only play when you're signed in: age-restricted YouTube videos, memb
 2. Tick **Use cookies from** and pick that browser from the list.
 3. Download as normal. yt-dlp reads your sign-in cookies from the browser.
 
-The list has Firefox, Chrome, Edge, Brave, Opera, Vivaldi and Chromium, plus Safari on a Mac. Firefox works best on every system. gallery-dl and Instaloader read the same browser (see [What the other options do with them](#what-the-other-options-do-with-them)). On Windows, Chrome, Edge and other Chromium browsers lock and encrypt their cookies in a way yt-dlp often can't read. If the log mentions the cookie database or decryption, switch to Firefox for that site.
+The list has Firefox, Chrome, Edge, Brave, Opera, Vivaldi and Chromium, plus Safari on a Mac. Firefox works best on every system. gallery-dl and Instaloader read the same browser (see [What the other options do with them](#what-the-other-options-do-with-them)). On Windows, Chrome, Edge and other Chromium browsers lock and encrypt their cookies in a way yt-dlp often can't read. If that happens, the log says "ClipClaw couldn't read your Chrome cookies" (or whichever browser you picked), and you'll need Firefox for that site. If it says "ClipClaw found no Firefox cookies on this computer", install Firefox, open it and sign in to the site there first.
 
 The cookies stay on your computer and only go to the video site. ClipClaw never stores or sends them anywhere else. The box is unticked every time you open the app.
 
@@ -283,6 +283,22 @@ You only sign in once. ClipClaw keeps the sign-in in `pixiv-login.json` in its s
 On Windows, ClipClaw is the program for pixiv links only while the sign-in window is open. It removes that setting again when you close the window, and it leaves the setting alone if another program, such as a Pixiv app, already has it.
 
 Some Pixiv works marked R-18 only show up for a signed-in browser. To get those too, sign in to Pixiv in your browser and tick **Use cookies from**. Without it, the log says "Pixiv: to get works marked R-18 as well, sign in to Pixiv in your browser and tick Use cookies from."
+
+### Reddit
+
+Paste the post's link, such as `reddit.com/r/videos/comments/...`. In 2026 Reddit stopped giving a post's details to visitors who aren't signed in. When that happens, ClipClaw reads the page Reddit makes for other websites to show the post in, and the log says "Reddit wants a sign-in for the post's details, so reading the page it makes for other websites." If that has nothing, it tries the post's ordinary web page. If the post has a video, yt-dlp saves it. If it has pictures, gallery-dl saves them into `reddit` and a folder for the subreddit.
+
+Reddit sometimes refuses those pages too, and the log says what it sent, such as "a robot check". ClipClaw doesn't get around robot checks. The download then fails with "Reddit only shows this post to people who are signed in, or it's turning away your connection." To get the post anyway:
+
+1. Install Firefox if you don't have it, and sign in to Reddit in it.
+2. In ClipClaw, open the advanced options, tick **Use cookies from** and pick Firefox.
+3. Press **Retry failed**.
+
+If ClipClaw can't read the cookies you picked, it tries the Reddit link without them before it gives up.
+
+Private and quarantined subreddits always need a sign-in, with an account that can open them.
+
+You can also paste a direct video link, such as `v.redd.it/abc123def4567`. These don't need a sign-in, but the quality may stop at 720p, and the file is called "Reddit video" with the video's code, because the link carries no title.
 
 ### Only part of the video
 
@@ -514,7 +530,11 @@ Your Python doesn't need pip of its own. If ClipClaw was installed with pipx and
 
 **The video needs me to sign in, or it says it's age-restricted.** Sign in to the site in Firefox, then tick **Use cookies from** and choose Firefox.
 
-**The log mentions the cookie database or decryption.** This usually happens with Chrome or Edge on Windows. Use Firefox for that site instead.
+**The log says "ClipClaw couldn't read your Chrome cookies", or mentions the cookie database or decryption.** On Windows, Chrome, Edge and similar browsers lock and encrypt their cookies so other programs can't read them. Sign in to the site in Firefox and pick Firefox under **Use cookies from**.
+
+**The log says "ClipClaw found no Firefox cookies on this computer".** Firefox isn't installed, or you've never opened it. Install it, open it, sign in to the site, then press **Retry failed**.
+
+**Reddit fails with "Account authentication is required" or "You've been blocked by network security".** Update ClipClaw first, since older versions had this on every Reddit link. If it still happens, follow the steps in [Reddit](#reddit).
 
 **My video came out without subtitles.** The video doesn't have subtitles in the language you picked. Press **Find this video's languages** to see what it has, and make sure **Use auto-generated captions if needed** is ticked.
 

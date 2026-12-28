@@ -206,6 +206,24 @@ def gallery_only(url: str) -> bool:
     return _on(_host(url), GALLERY_ONLY)
 
 
+def is_reddit(url: str) -> bool:
+    return _on(_host(url), ("reddit.com", "redd.it"))
+
+
+# ClipClaw's Reddit plugin for yt-dlp ends a picture post with this and the
+# pictures' links (see ytdlp_plugins/.../clipclaw_reddit.py).
+REDDIT_PICTURES = "This Reddit post has pictures and no video:"
+
+
+def reddit_pictures(error: str) -> List[str]:
+    """The picture links in yt-dlp's error for a Reddit post with only
+    pictures. gallery-dl can fetch these without signing in to Reddit,
+    which it can't do with the post's own link."""
+    if REDDIT_PICTURES not in error:
+        return []
+    return re.findall(r"https://i\.redd\.it/\w+\.\w+", error.split(REDDIT_PICTURES, 1)[1])
+
+
 def passes_on(step: Step, error: str) -> bool:
     """Whether the failure error of the step before step hands the link to step."""
     if step.when == ANY:
