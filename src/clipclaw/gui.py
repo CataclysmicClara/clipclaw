@@ -918,7 +918,9 @@ class App:
                 ("disabled", imgs["disabled"]),
                 ("pressed", imgs["pressed"]),
                 ("active", imgs["active"]),
-                border=radius, sticky="nsew",
+                # As small as the old picture, so the big middle (see
+                # _rounded_png) doesn't make the button bigger.
+                border=radius, sticky="nsew", width=radius * 2 + 2, height=radius * 2 + 2,
             )
         style.layout("Download.TButton", [
             ("Download.border", {"sticky": "nsew", "children": [
