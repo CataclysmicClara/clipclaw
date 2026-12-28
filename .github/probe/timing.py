@@ -55,6 +55,9 @@ def step(label, f):
           + ", ".join(f"{n} x{cnt} {tot:.0f}ms" for n, (cnt, tot) in summary.items()))
 
 w, h = root.winfo_width(), root.winfo_height()
+print("TIMING download button", app.download_btn.winfo_width(), "x", app.download_btn.winfo_height())
+step("redraw download button", lambda: app.download_btn.configure(text="Download "))
+step("redraw download button back", lambda: app.download_btn.configure(text="Download"))
 step("grow 50 by hand", lambda: root.geometry(f"{w}x{h+50}"))
 step("shrink back", lambda: root.geometry(f"{w}x{h}"))
 for nf in (False, True):

@@ -87,30 +87,45 @@ DOWNLOAD_BG_OFF = "#a8b3c2"
 Item = Tuple[str, bool]
 
 
-def _rounded_png(colour: str, radius: int) -> bytes:
-    """A small PNG of a filled rectangle with rounded, smoothed corners.
+# The size of the flat middle of the Download button's pictures. Bigger
+# than the button ever gets, so Tk draws it in one piece (see _rounded_png).
+ROUNDED_MIDDLE = (800, 200)
 
-    Tk stretches the middle of it to the button's size and keeps the
-    corners as drawn, so one picture serves any button size."""
+
+def _rounded_png(colour: str, radius: int, middle: Tuple[int, int] = ROUNDED_MIDDLE) -> bytes:
+    """A PNG of a filled rectangle with rounded, smoothed corners.
+
+    Tk keeps the corners as drawn and tiles the middle to the button's
+    size. The middle is bigger than the button, so it takes one tile. A
+    small middle took thousands: on Windows each tile of a picture with
+    see-through corners is blended on its own, and redrawing the button
+    took about 0.2 seconds, so the window showed half-drawn every time
+    it changed size."""
     r, g, b = (int(colour[i:i + 2], 16) for i in (1, 3, 5))
-    side = radius * 2 + 2
+    width, height = radius * 2 + middle[0], radius * 2 + middle[1]
     samples = 4
-    rows = []
-    for y in range(side):
-        row = bytearray(b"\0")  # PNG filter type: none
-        for x in range(side):
+    # How much of each pixel of the top-left corner the circle covers.
+    corner = []
+    for y in range(radius):
+        line = []
+        for x in range(radius):
             covered = 0
             for sy in range(samples):
                 for sx in range(samples):
-                    px = x + (sx + 0.5) / samples
-                    py = y + (sy + 0.5) / samples
-                    # Distance past the nearest corner circle's centre.
-                    dx = max(radius - px, 0, px - (side - radius))
-                    dy = max(radius - py, 0, py - (side - radius))
+                    dx = radius - (x + (sx + 0.5) / samples)
+                    dy = radius - (y + (sy + 0.5) / samples)
                     if dx * dx + dy * dy <= radius * radius:
                         covered += 1
-            row += bytes((r, g, b, round(255 * covered / samples ** 2)))
-        rows.append(bytes(row))
+            line.append(bytes((r, g, b, round(255 * covered / samples ** 2))))
+        corner.append(line)
+    solid = bytes((r, g, b, 255))
+    rows = []
+    for y in range(radius):
+        left = b"".join(corner[y])
+        right = b"".join(reversed(corner[y]))
+        rows.append(b"\0" + left + solid * middle[0] + right)  # filter type: none
+    flat = b"\0" + solid * width
+    rows = rows + [flat] * middle[1] + rows[::-1]
 
     def chunk(kind: bytes, data: bytes) -> bytes:
         return (
@@ -120,7 +135,7 @@ def _rounded_png(colour: str, radius: int) -> bytes:
 
     return (
         b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 6, 0, 0, 0))
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
         + chunk(b"IDAT", zlib.compress(b"".join(rows)))
         + chunk(b"IEND", b"")
     )
