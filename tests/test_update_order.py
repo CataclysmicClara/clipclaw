@@ -6,6 +6,8 @@ import time
 
 import pytest
 
+DONT_WAIT = 1 << 1  # as in _tkinter, which isn't there without tkinter
+
 
 @pytest.fixture
 def start(tmp_path, monkeypatch):
@@ -44,12 +46,17 @@ def start(tmp_path, monkeypatch):
 
 
 def pump(root, until, seconds=5.0):
+    """Handle the window's events until until() is true, or time is up.
+
+    One event at a time: root.update() only returns once no events are
+    left, and with the offer open on the macOS Intel runner that took
+    minutes, or never came."""
     end = time.monotonic() + seconds
     while time.monotonic() < end:
-        root.update()
+        if not root.tk.dooneevent(DONT_WAIT):
+            time.sleep(0.02)
         if until():
             return True
-        time.sleep(0.02)
     return False
 
 
