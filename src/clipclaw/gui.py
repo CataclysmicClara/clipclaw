@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import webbrowser
+import _tkinter
 import tkinter as tk
 import tkinter.font as tkfont
 import zlib
@@ -53,10 +54,6 @@ from .settings import (
 )
 
 POLL_MS = 80
-# How long the window holds still after a section folds out or away
-# before it repaints in one go (see App._freeze_redraw). Long enough for
-# Tk to fit everything into the new window size, too short to notice.
-THAW_MS = 40
 # Characters next to each link for the tool it goes to, "Instaloader/yt-dlp".
 ROUTE_CHARS = 18
 
@@ -158,9 +155,9 @@ class App:
         self.extras_installed = set(extras.available())
         self.pixiv_dlg: Optional[tk.Toplevel] = None
         # While a section folds out or away on Windows, the window doesn't
-        # repaint (see _freeze_redraw). The pending repaint, if any.
+        # repaint until it's finished (see _resize_around).
         self.win_redraw = sys.platform.startswith("win")
-        self.thaw_id: Optional[str] = None
+        self.resizing = False
 
         root.title(f"ClipClaw {__version__}")
         self._set_icon()
@@ -615,9 +612,11 @@ class App:
                     w.grid()
                 else:
                     w.grid_remove()
+            # Inside the change, so the greyed-out choices and wrapped
+            # hints are in place before the window repaints.
+            self._apply_option_states()
 
         self._resize_around(change, show, True)
-        self._apply_option_states()
 
     @staticmethod
     def _grid_columns(box, skip, least=(0, 0, 0)) -> List[int]:
@@ -728,65 +727,93 @@ class App:
     def _resize_around(self, change, show: bool, resize: bool) -> None:
         """Run change(), which shows or hides a section, and grow or shrink
         the window by the section's height, even after it has been
-        resized by hand (Tk stops fitting the window to its contents then)."""
-        if not resize:
-            change()
-            return
-        self._freeze_redraw()
-        self.root.update_idletasks()
-        before = self.main.winfo_reqheight()
-        # Measured before the change: while the window has never been
-        # resized, Tk refits it to its contents by itself.
-        width, height = self.root.winfo_width(), self.root.winfo_height()
-        change()
-        self.root.update_idletasks()
-        diff = self.main.winfo_reqheight() - before
-        if width <= 1:
-            return  # not on screen yet: Tk sizes it to fit when it is
-        new_height = height + diff
-        if show:
-            # Not past the bottom of the screen; leave room for a taskbar.
-            room = self.root.winfo_screenheight() - self.root.winfo_y() - 60
-            new_height = max(height, min(new_height, room))
-        # Wider too, if the section needs it.
-        width = max(width, self.root.winfo_reqwidth())
-        self.root.geometry(f"{width}x{max(new_height, 300)}")
-
-    def _freeze_redraw(self) -> None:
-        """Stop the window repainting until a section has finished folding
-        out or away, then repaint it in one go THAW_MS later.
+        resized by hand (Tk stops fitting the window to its contents then).
 
         On Windows every widget is a window of its own, and Windows
         repaints each one as soon as it moves. Showing a section lays
         everything out again inside the old window size first, and only
-        then does the window grow, so for a moment you'd see widgets
-        squashed together, drawn twice or cut off. WM_SETREDRAW keeps the
-        old picture on screen while that happens. Elsewhere it does
-        nothing: the window there already repaints in one go."""
-        if not self.win_redraw:
+        then does the window grow, so painted as it happened you'd see
+        widgets squashed together, drawn twice or cut off. So on Windows
+        the window stops repainting first (WM_SETREDRAW), and everything
+        happens in this one call: the change, the new window size, the
+        layout at that size and then one repaint of the whole window.
+        Nothing is left for later, so the screen goes from the old
+        picture to the new one with nothing in between."""
+        if not resize:
+            change()
             return
-        if self.thaw_id is None:
-            try:
-                set_redraw(self.root.winfo_id(), False)
-            except Exception:
-                return
-        else:
-            # Another section moved while frozen: wait for that one too.
-            self.root.after_cancel(self.thaw_id)
-        self.thaw_id = self.root.after(THAW_MS, self._thaw_redraw)
+        if self.resizing:
+            # A click that came in while settling below: do it next.
+            self.root.after_idle(lambda: self._resize_around(change, show, resize))
+            return
+        frozen = self._freeze_redraw()
+        self.resizing = True
+        try:
+            self.root.update_idletasks()
+            before = self.main.winfo_reqheight()
+            # Measured before the change: while the window has never been
+            # resized, Tk refits it to its contents by itself.
+            width, height = self.root.winfo_width(), self.root.winfo_height()
+            change()
+            self.root.update_idletasks()
+            diff = self.main.winfo_reqheight() - before
+            if width <= 1:
+                return  # not on screen yet: Tk sizes it to fit when it is
+            new_height = height + diff
+            if show:
+                # Not past the bottom of the screen; leave room for a taskbar.
+                room = self.root.winfo_screenheight() - self.root.winfo_y() - 60
+                new_height = max(height, min(new_height, room))
+            # Wider too, if the section needs it.
+            width = max(width, self.root.winfo_reqwidth())
+            self.root.geometry(f"{width}x{max(new_height, 300)}")
+            if frozen:
+                self._settle()
+        finally:
+            self.resizing = False
+            if frozen:
+                self._thaw_redraw()
+
+    def _settle(self) -> None:
+        """Resize the window now and lay everything out at the new size,
+        instead of leaving both for the main loop. Tk resizes the window
+        when it next goes idle, then queues a ConfigureNotify event that
+        only the main loop would hand to the layout."""
+        self.root.update_idletasks()
+        self._window_events()
+        self.root.update_idletasks()
+
+    def _window_events(self) -> None:
+        """Handle the window events Tk has queued (sizes, repaints), and no
+        timers or file events."""
+        flags = _tkinter.WINDOW_EVENTS | _tkinter.DONT_WAIT
+        for _ in range(200):
+            if not self.root.tk.dooneevent(flags):
+                break
+
+    def _freeze_redraw(self) -> bool:
+        """On Windows, stop the window repainting. The screen keeps showing
+        the old picture until _thaw_redraw. True if it froze."""
+        if not self.win_redraw:
+            return False
+        try:
+            set_redraw(self.root.winfo_id(), False)
+        except Exception:
+            return False
+        return True
 
     def _thaw_redraw(self) -> None:
-        """Let the window repaint again, and repaint all of it."""
-        self.thaw_id = None
+        """Let the window repaint again, and repaint all of it at once."""
         try:
-            # Anything still waiting to be laid out goes first, unseen.
+            set_redraw(self.root.winfo_id(), True)
+            # Sends every widget its WM_PAINT now. Tk turns each into an
+            # Expose event; handling them here and drawing straight away
+            # puts the whole new picture on screen in one go.
+            repaint(int(self.root.wm_frame(), 16))
+            self._window_events()
             self.root.update_idletasks()
-        finally:
-            try:
-                set_redraw(self.root.winfo_id(), True)
-                repaint(int(self.root.wm_frame(), 16))
-            except Exception:
-                pass
+        except Exception:
+            pass
 
     def _update_tools_flags(self) -> None:
         """While the tools are hidden, flag any that are missing (red) or
@@ -1987,7 +2014,7 @@ def _and(names: List[str]) -> str:
 
 
 WM_SETREDRAW = 0x000B
-RDW_INVALIDATE, RDW_ERASE, RDW_ALLCHILDREN, RDW_FRAME = 0x0001, 0x0004, 0x0080, 0x0400
+RDW_INVALIDATE, RDW_ERASE, RDW_ALLCHILDREN, RDW_UPDATENOW, RDW_FRAME = 0x0001, 0x0004, 0x0080, 0x0100, 0x0400
 
 
 @functools.lru_cache(maxsize=None)
@@ -2012,8 +2039,10 @@ def set_redraw(hwnd: int, on: bool) -> None:
 
 
 def repaint(hwnd: int) -> None:
-    """Windows only: repaint a window, its frame and every widget in it."""
-    _user32().RedrawWindow(hwnd, None, None, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME)
+    """Windows only: repaint a window, its frame and every widget in it,
+    sending each its WM_PAINT before this returns."""
+    flags = RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME
+    _user32().RedrawWindow(hwnd, None, None, flags)
 
 
 def main() -> None:
