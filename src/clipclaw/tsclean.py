@@ -1,4 +1,4 @@
-"""Leave out the H.264 pictures in an MPEG-TS recording that can't be shown.
+"""Replace the H.264 pictures in an MPEG-TS recording that can't be shown.
 
 Twitch puts its ads into the stream itself, made by a different encoder
 from the streamer's. The ads reach yt-dlp's ffmpeg without the settings
@@ -15,12 +15,17 @@ the wrong settings, its fields come out impossible: a keyframe whose frame
 number isn't 0, a quantiser above 51, a deblocking choice above 2, more
 reference pictures than H.264 allows, or frame numbers that don't follow
 on from each other. TsCleaner reads the header of every picture the way a
-decoder would, and leaves out each picture group (a keyframe and the
+decoder would, and takes out each picture group (a keyframe and the
 pictures up to the next one) that fails, with the sound that plays over
-it. It then moves everything after it forward by the time it left out, so
-the recording carries on without a gap. That cuts the ad break out.
+it. In its place goes a black screen that says "Ad Removed" (see adcard),
+with silence, for exactly as long. So everything after the ad break stays
+at the time it was streamed. The screen also gives the time the stream
+resumes, so nothing of an ad break is given back until its end is known.
 
-It only leaves out a group whose settings have already worked for an
+If the stream uses H.264 settings adcard can't write, the ad break is cut
+out instead, and everything after it moves forward to close the gap.
+
+It only takes out a group whose settings have already worked for an
 earlier group in the same recording, so a stream it can't read is saved as
 it comes rather than lost.
 
@@ -32,6 +37,8 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
+
+from .adcard import AAC_SAMPLES, AdCard, adts_frames, can_write, silent_frame
 
 TS_PACKET = 188
 SYNC = 0x47
@@ -52,7 +59,24 @@ MAX_GROUP = 10 * CLOCK
 # the pictures stop.
 MAX_HELD = 3000
 
+# The next group can start this long after an ad group and the "Ad Removed"
+# screen still runs on until it. Past that the stream's clock has jumped.
+MAX_FILL = 600 * CLOCK
+# An ad break this long is given back without waiting for its end, in case
+# it isn't one and the rest of the stream can't be read either.
+MAX_WAIT = 15 * 60 * CLOCK
+# The ad often starts a few hundredths of a second after the stream's last
+# picture ends. The screen covers a gap this short too. (If a new block
+# starts there, joining the blocks would lose the gap.)
+SMALL_GAP = CLOCK // 2
+# Silent AAC frames in one PES.
+SILENT_RUN = 8
+# From one keyframe of the "Ad Removed" screen to the next. A new block can
+# only start on a keyframe.
+CARD_KEYFRAMES = 2 * CLOCK
+
 H264_STREAM_TYPE = 0x1B
+AAC_STREAM_TYPE = 0x0F
 # The profiles whose SPS has the chroma format, bit depth and scaling
 # lists before log2_max_frame_num.
 HIGH_PROFILES = {100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135}
@@ -109,13 +133,13 @@ def parse_sps(nal: bytes) -> Tuple[int, dict]:
     profile = b.u(8)
     b.u(16)  # constraint flags and level
     sps_id = b.ue()
-    f = {"chroma": 1, "separate": False, "qp_offset": 0}
+    f = {"chroma": 1, "separate": False, "qp_offset": 0, "chroma_depth": 0}
     if profile in HIGH_PROFILES:
         f["chroma"] = b.ue()
         if f["chroma"] == 3:
             f["separate"] = bool(b.u(1))
         f["qp_offset"] = 6 * b.ue()  # bit depth, luma
-        b.ue()  # bit depth, chroma
+        f["chroma_depth"] = b.ue()  # above 8 bits
         b.u(1)
         if b.u(1):  # seq_scaling_matrix_present_flag
             for i in range(12 if f["chroma"] == 3 else 8):
@@ -139,20 +163,46 @@ def parse_sps(nal: bytes) -> Tuple[int, dict]:
         b.se()
         for _ in range(b.ue()):
             b.se()
-    b.ue()  # max_num_ref_frames
+    f["max_refs"] = b.ue()
     f["gaps"] = bool(b.u(1))
     width = b.ue() + 1
     height = b.ue() + 1
     f["frame_mbs_only"] = bool(b.u(1))
     f["mbs"] = width * height * (1 if f["frame_mbs_only"] else 2)
+    f["mb_width"] = width
+    try:
+        _read_sps_end(b, f)
+    except (IndexError, ValueError):
+        pass  # only adcard needs these
     return sps_id, f
+
+
+def _read_sps_end(b: _Bits, f: dict) -> None:
+    """The rest of an SPS, as far as adcard needs it: "mbaff", "crop"
+    (left, right, top, bottom, in pixels of a 4:2:0 picture) and
+    "full_range"."""
+    f["mbaff"] = not f["frame_mbs_only"] and bool(b.u(1))
+    b.u(1)  # direct_8x8_inference_flag
+    crop = (0, 0, 0, 0)
+    if b.u(1):
+        tall = 2 if f["frame_mbs_only"] else 4
+        crop = (2 * b.ue(), 2 * b.ue(), tall * b.ue(), tall * b.ue())
+    f["crop"] = crop
+    if b.u(1):  # vui_parameters_present_flag
+        if b.u(1) and b.u(8) == 255:  # the pixels' shape
+            b.u(32)
+        if b.u(1):  # overscan
+            b.u(1)
+        if b.u(1):  # video_signal_type_present_flag
+            b.u(3)
+            f["full_range"] = bool(b.u(1))
 
 
 def parse_pps(nal: bytes) -> Tuple[int, dict]:
     """(pps id, the fields a slice header needs) from a PPS NAL."""
     b = _Bits(_rbsp(nal[1:]))
     pps_id = b.ue()
-    f = {"sps": b.ue()}
+    f = {"id": pps_id, "sps": b.ue()}
     f["cabac"] = bool(b.u(1))
     f["bottom_poc"] = bool(b.u(1))
     f["slice_groups"] = b.ue()
@@ -334,9 +384,53 @@ def _write_ts(b: bytearray, at: int, ts: int) -> None:
     b[at + 4] = (ts & 0x7F) << 1 | 1
 
 
+def _read_pcr(p: bytes) -> int:
+    """The stream's clock from a TS packet that has it."""
+    return p[6] << 25 | p[7] << 17 | p[8] << 9 | p[9] << 1 | p[10] >> 7
+
+
 def _since(t: int, base: int) -> int:
     """Ticks from base to t, negative if t is before it, across the wrap."""
     return (t - base + PTS_WRAP // 2) % PTS_WRAP - PTS_WRAP // 2
+
+
+def _packets(pid: int, stream_id: int, pts: int, dts: int, es: bytes,
+             key: bool = False, pcr: Optional[int] = None) -> List[bytearray]:
+    """A PES with es in it, as TS packets. key marks a keyframe, and pcr
+    puts the stream's clock in the first packet."""
+    times = bytearray(b"\x21" + bytes(4))
+    _write_ts(times, 0, pts)
+    if dts != pts:
+        times[0] |= 0x10
+        times += b"\x11" + bytes(4)
+        _write_ts(times, 5, dts)
+    length = 3 + len(times) + len(es)
+    if stream_id == 0xE0 or length > 0xFFFF:
+        length = 0  # video doesn't have to say
+    pes = (b"\x00\x00\x01" + bytes([stream_id, length >> 8, length & 0xFF, 0x80,
+                                    0xC0 if dts != pts else 0x80, len(times)]) + times + es)
+    out = []
+    at = 0
+    while at < len(pes):
+        extra = b""  # the adaptation field, without its length
+        if at == 0 and (key or pcr is not None):
+            extra = bytes([0x40 * key | 0x10 * (pcr is not None)])
+            if pcr is not None:
+                pcr %= PTS_WRAP
+                extra += bytes([pcr >> 25 & 0xFF, pcr >> 17 & 0xFF, pcr >> 9 & 0xFF,
+                                pcr >> 1 & 0xFF, (pcr & 1) << 7 | 0x7E, 0])
+        room = TS_PACKET - 4 - (1 + len(extra) if extra else 0)
+        body = pes[at:at + room]
+        at += len(body)
+        field = b""
+        if extra or len(body) < room:
+            size = TS_PACKET - 5 - len(body)
+            if size and not extra:
+                extra = b"\x00"
+            field = bytes([size]) + extra + b"\xff" * (size - len(extra))
+        out.append(bytearray(bytes([SYNC, (0x40 if at == len(body) else 0) | pid >> 8, pid & 0xFF,
+                                    0x30 if field else 0x10]) + field + body))
+    return out
 
 
 def _clock(ticks: int) -> str:
@@ -345,11 +439,18 @@ def _clock(ticks: int) -> str:
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
 
 
+def _player_clock(ticks: int) -> str:
+    """The time a player shows at this point: the seconds that are over."""
+    return _clock(ticks // CLOCK * CLOCK)
+
+
 class _Pes:
     """One PES (a picture, or a run of sound) and its TS packets."""
 
-    def __init__(self, pid: int, pts: Optional[int], dts: Optional[int]):
+    def __init__(self, pid: int, pts: Optional[int], dts: Optional[int], made: bool = False):
         self.pid = pid
+        self.made = made  # part of an "Ad Removed" screen
+        self.key = False  # a keyframe
         self.pts = pts
         self.dts = dts if dts is not None else pts
         self.packets: List[bytearray] = []
@@ -368,20 +469,55 @@ class _Group:
         self.bad = 0
         self.key_bad = False
         self.sps: set = set()  # the SPS bytes its pictures were read with
+        self.settings: Optional[tuple] = None  # (SPS, PPS, as read) of its first
 
     @property
     def failed(self) -> bool:
         return self.key_bad or (self.checked > 0 and self.bad >= BAD_SHARE * self.checked)
 
 
-class TsCleaner:
-    """Takes MPEG-TS bytes with feed() and gives them back without the
-    picture groups whose headers can't be read with the stream's own
-    settings, nor the sound over them, closing up the gap they leave.
-    Anything it can't make sense of passes through as it is."""
+class _Silence:
+    """Silent AAC frames that carry on from the sound before an ad."""
 
-    def __init__(self, log: Optional[Callable[[str], None]] = None):
+    def __init__(self, frame: bytes, rate: int, start: int):
+        self.frame = frame
+        self.rate = rate
+        self.start = start  # when the first one plays
+        self.sent = 0
+
+    def at(self, k: int) -> int:
+        return self.start + k * AAC_SAMPLES * CLOCK // self.rate
+
+    def until(self, pid: int, end: int) -> List[_Pes]:
+        """The frames still to come that end by end."""
+        count = 0
+        while _since(end, self.at(self.sent + count + 1)) >= 0:
+            count += 1
+        runs = []
+        while count:
+            n = min(count, SILENT_RUN)
+            pts = self.at(self.sent) % PTS_WRAP
+            pes = _Pes(pid, pts, None, made=True)
+            pes.packets = _packets(pid, 0xC0, pts, pts, self.frame * n)
+            runs.append(pes)
+            self.sent += n
+            count -= n
+        return runs
+
+
+class TsCleaner:
+    """Takes MPEG-TS bytes with feed() and gives them back with an "Ad
+    Removed" screen and silence in place of the picture groups whose
+    headers can't be read with the stream's own settings. Anything it
+    can't make sense of passes through as it is.
+
+    If what it gives back is cut into blocks by ffmpeg's segment muxer,
+    block_seconds is how long they are (0 if it isn't), so the screen can
+    say which block the stream resumes in."""
+
+    def __init__(self, log: Optional[Callable[[str], None]] = None, block_seconds: int = 0):
         self.log = log or (lambda m: None)
+        self.block_seconds = block_seconds
         self._rest = b""
         self._pmt_pid: Optional[int] = None
         self._video: Optional[int] = None
@@ -396,12 +532,32 @@ class TsCleaner:
         self._sound: Dict[int, _Pes] = {}  # the sound run coming in, by pid
         self._held: List[_Pes] = []  # sound waiting for its pictures
         self._first: Optional[int] = None  # the first picture's time
+        self._now: Tuple[int, int] = (0, 0)  # a recent picture's pts and _elapsed
         self._dropping = False
         self._drop_start = 0
         self._drop_end = 0
-        self._ranges: List[Tuple[int, int]] = []  # left out: [start, end)
+        # Taken out: [start, end), and how much of it was cut (0 if an
+        # "Ad Removed" screen went in).
+        self._ranges: List[Tuple[int, int, int]] = []
         self._offset = 0
-        self.left_out = 0  # 90 kHz ticks
+        self.taken_out = 0  # 90 kHz ticks
+        # For the "Ad Removed" screen.
+        self._pps_raw: Dict[int, bytes] = {}
+        self._good: Optional[tuple] = None  # the last passed group's settings
+        self._cutting = False  # this ad break is cut out, with no screen
+        self._filled = 0  # how far the screen of this ad break has got
+        self._starts: Dict[int, int] = {}  # when each stream first plays
+        self._block = 0  # the block the last keyframe given back goes into
+        self._block_start = 0
+        self._frame = CLOCK / 30  # from one picture to the next
+        self._delay = 0  # from a keyframe's dts to its pts
+        self._good_end: Optional[int] = None  # when that group's last picture ends
+        self._pcr_pid: Optional[int] = None
+        self._pcr_lead: Optional[int] = None  # from the clock to a picture's dts
+        self._last_dts: Optional[int] = None  # the last picture given back
+        self._aac: set = set()  # the pids of AAC sound
+        self._last_sound: Dict[int, Tuple[int, List[bytearray]]] = {}
+        self._silence: Dict[int, _Silence] = {}
 
     # -- bytes in, bytes out ------------------------------------------
 
@@ -437,6 +593,8 @@ class TsCleaner:
             out += self._close_group()
             self._group = None
         if self._dropping:
+            if not self._cutting:
+                out += self._fill(self._drop_end, None)
             self._close_range(self._drop_end)
         self._held.extend(self._sound.values())
         self._sound = {}
@@ -447,9 +605,16 @@ class TsCleaner:
 
     @property
     def ranges(self) -> List[Tuple[float, float]]:
-        """What was left out, in seconds from the first picture."""
+        """What was taken out, in seconds from the first picture."""
         base = self._first or 0
-        return [(_since(a, base) / CLOCK, _since(b, base) / CLOCK) for a, b in self._ranges]
+        return [(_since(a, base) / CLOCK, _since(b, base) / CLOCK) for a, b, _ in self._ranges]
+
+    def _elapsed(self, t: int) -> int:
+        """Ticks from the first picture to t. The times in the stream start
+        again from 0 every 26.5 hours, and this doesn't."""
+        if self._first is None:
+            return 0
+        return self._now[1] + _since(t, self._now[0])
 
     # -- packets ------------------------------------------------------
 
@@ -490,11 +655,14 @@ class TsCleaner:
             q = payload[1 + payload[0]:]
             length = ((q[1] & 0x0F) << 8) | q[2]
             info = ((q[10] & 0x0F) << 8) | q[11]
+            self._pcr_pid = ((q[8] & 0x1F) << 8) | q[9]
             j = 12 + info
             while j + 5 <= 3 + length - 4:
-                if q[j] == H264_STREAM_TYPE:
-                    self._video = ((q[j + 1] & 0x1F) << 8) | q[j + 2]
-                    return
+                pid = ((q[j + 1] & 0x1F) << 8) | q[j + 2]
+                if q[j] == H264_STREAM_TYPE and self._video is None:
+                    self._video = pid
+                elif q[j] == AAC_STREAM_TYPE:
+                    self._aac.add(pid)
                 j += 5 + (((q[j + 3] & 0x0F) << 8) | q[j + 4])
         except IndexError:
             return
@@ -539,6 +707,8 @@ class TsCleaner:
             self._picture = pes
             if self._first is None and pts is not None:
                 self._first = pts
+                self._now = (pts, 0)
+                self._starts[self._video] = pts
             return out
         pes = self._picture
         if pes is None:
@@ -557,6 +727,8 @@ class TsCleaner:
             pes = _Pes(pid, pts, dts)
             pes.packets.append(p)
             self._sound[pid] = pes
+            if pts is not None and pid in self._aac:
+                self._starts.setdefault(pid, pts)
         else:
             pes = self._sound.get(pid)
             if pes is None:
@@ -570,12 +742,12 @@ class TsCleaner:
 
     # -- checking -----------------------------------------------------
 
-    def _read_picture(self, pes: _Pes) -> Tuple[bool, Optional[tuple], bytes]:
+    def _read_picture(self, pes: _Pes) -> Tuple[bool, Optional[tuple], Optional[tuple]]:
         """(is a keyframe, what its first slice header reads as, the SPS
-        bytes it was read with). The reading is None if the header is
-        impossible, () if it couldn't be checked, or (frame_num, is a
-        reference, resets frame numbers, frame numbers wrap at,
-        gaps allowed)."""
+        and PPS it was read with: their bytes, and as read). The reading is
+        None if the header is impossible, () if it couldn't be checked, or
+        (frame_num, is a reference, resets frame numbers, frame numbers
+        wrap at, gaps allowed)."""
         es = bytes(pes.es)
         capped = len(pes.es) >= HEAD_BYTES
         for s, e in _nals(es):
@@ -597,6 +769,7 @@ class TsCleaner:
                 except (IndexError, ValueError):
                     continue
                 self._pps[pid] = fields
+                self._pps_raw[pid] = nal.rstrip(b"\x00")
             elif kind in (1, 5):
                 idr = kind == 5
                 try:
@@ -605,11 +778,11 @@ class TsCleaner:
                     b.ue()
                     pps = self._pps.get(b.ue())
                 except (IndexError, ValueError):
-                    return idr, (), b""
+                    return idr, (), None
                 if pps is None or pps["slice_groups"] or pps["sps"] not in self._sps:
-                    return idr, (), b""
+                    return idr, (), None
                 sps = self._sps[pps["sps"]]
-                raw = self._sps_raw[pps["sps"]]
+                raw = (self._sps_raw[pps["sps"]], self._pps_raw[pps["id"]], sps, pps)
                 try:
                     got = read_slice(nal, sps, pps, complete=whole)
                 except _Unknown:
@@ -617,12 +790,15 @@ class TsCleaner:
                 if got is None:
                     return idr, None, raw
                 return idr, got + (1 << sps["log2_frame_num"], sps["gaps"]), raw
-        return False, (), b""
+        return False, (), None
 
     def _picture_done(self, pes: _Pes) -> bytes:
         """Check a picture that has all come in, and put it in its group."""
         idr, got, raw = self._read_picture(pes)
         pes.es = bytearray()
+        pes.key = idr
+        if pes.pts is not None:
+            self._now = (pes.pts, self._elapsed(pes.pts))
         out = b""
         g = self._group
         if g is not None and (idr or (pes.dts is not None and g.first_dts is not None
@@ -635,7 +811,8 @@ class TsCleaner:
         if pes.pts is not None and (g.last is None or _since(pes.pts, g.last) > 0):
             g.last = pes.pts
         if raw:
-            g.sps.add(raw)
+            g.sps.add(raw[0])
+            g.settings = g.settings or raw
         if got is None:
             g.checked += 1
             g.bad += 1
@@ -672,27 +849,50 @@ class TsCleaner:
         g = self._group
         self._group = None
         drop = (g.failed and g.start is not None and bool(g.sps & self._passed))
+        out = bytearray()
+        pictures = g.pictures
         if drop:
             if not self._dropping:
                 self._dropping = True
-                self._drop_start = g.start
-            self._drop_end = g.last
+                self._drop_start = self._filled = g.start
+                if self._good_end is not None and 0 < _since(g.start, self._good_end) < SMALL_GAP:
+                    self._filled = self._good_end
+                self._cutting = self._good is None or not can_write(*self._good[2:])
+            pictures = []
+            if self._cutting:
+                self._drop_end = g.last
+            else:
+                # The screen plays until the next group starts, or as long
+                # as this group did if there's no telling.
+                end = horizon
+                own_end = round(g.last + self._frame) % PTS_WRAP
+                if end is None or not 0 < _since(end, g.start) < _since(own_end, g.start) + MAX_FILL:
+                    end = own_end
+                self._drop_end = end
         else:
+            if self._dropping and g.start is not None:
+                if self._cutting:
+                    self._drop_end = g.start
+                else:
+                    # The screen's last dts has to come before this group's.
+                    self._delay = max(self._delay, self._delay_of(g))
+                    out += self._fill(self._drop_end, g.pictures[0].key)
+                self._close_range(self._drop_end)
             if not g.failed:
                 self._passed |= g.sps
-            if self._dropping and g.start is not None:
-                self._close_range(g.start)
+                self._learn(g)
         items: List[Tuple[int, int, _Pes]] = []
-        if not drop:
-            for k, pes in enumerate(g.pictures):
-                items.append((self._order(pes.dts, horizon), k, pes))
-        out = bytearray()
+        for k, pes in enumerate(pictures):
+            items.append((self._order(pes.dts, horizon), k, pes))
         sound = self._take_sound(horizon)
         for k, pes in enumerate(sound):
-            items.append((self._order(pes.pts, horizon), len(g.pictures) + k, pes))
+            items.append((self._order(pes.pts, horizon), len(pictures) + k, pes))
         items.sort(key=lambda t: (t[0], t[1]))
         for _, _, pes in items:
             out += self._send(pes)
+        if (drop and not self._cutting
+                and _since(self._drop_end, self._filled) > MAX_WAIT):
+            out += self._fill(self._drop_end, None)
         return bytes(out)
 
     @staticmethod
@@ -704,15 +904,144 @@ class TsCleaner:
     def _close_range(self, end: int) -> None:
         self._dropping = False
         length = (end - self._drop_start) % PTS_WRAP
-        self._ranges.append((self._drop_start, end))
-        self._offset = (self._offset + length) % PTS_WRAP
-        self.left_out += length
-        base = self._first if self._first is not None else self._drop_start
-        self.log(
-            f"Left out {_clock(length)} of pictures that can't be shown, "
-            f"{_clock((self._drop_start - base) % PTS_WRAP)} into the recording. "
-            "On Twitch that's an ad break."
-        )
+        cut = length if self._cutting else 0
+        self._ranges.append((self._drop_start, end, cut))
+        self._offset = (self._offset + cut) % PTS_WRAP
+        self.taken_out += length
+        start = self._elapsed(self._drop_start)
+        if cut:
+            self.log(
+                f"Left out {_clock(length)} of pictures that can't be shown, "
+                f"{_clock(start)} into the recording. On Twitch that's an ad break."
+            )
+        else:
+            start -= self._offset
+            self.log(
+                f"Put an \"Ad Removed\" screen over pictures that can't be shown, from "
+                f"{_player_clock(start)} to {_player_clock(start + length)} in the recording. "
+                "On Twitch that's an ad break."
+            )
+
+    # -- the "Ad Removed" screen --------------------------------------
+
+    @staticmethod
+    def _delay_of(g: _Group) -> int:
+        """How long a group's first picture waits to be shown, once read."""
+        first = g.pictures[0]
+        if first.pts is None or first.dts is None:
+            return 0
+        return max(0, _since(first.pts, first.dts))
+
+    def _learn(self, g: _Group) -> None:
+        """Remember what a passed group shows of the stream, for the next
+        ad break to follow."""
+        if g.settings is not None:
+            self._good = g.settings
+        self._delay = self._delay_of(g)
+        if len(g.pictures) > 1 and g.start is not None and _since(g.last, g.start) > 0:
+            self._frame = _since(g.last, g.start) / (len(g.pictures) - 1)
+        if g.last is not None:
+            self._good_end = round(g.last + self._frame) % PTS_WRAP
+        for pes in g.pictures:
+            p = pes.packets[0]
+            if pes.dts is not None and p[3] & 0x20 and p[4] >= 7 and p[5] & 0x10:
+                self._pcr_lead = max(0, _since(pes.dts, _read_pcr(p)))
+                break
+
+    def _next_block(self, block: int, start: int, at: int) -> Tuple[int, int]:
+        """(number, start) of the block a keyframe at `at` goes into, after
+        one that went into `block`. The segment muxer starts a new one
+        with the first keyframe after each block_seconds, counted from
+        when the first stream starts."""
+        if not block:
+            return 1, at
+        early = max(_since(self._first or 0, t) for t in self._starts.values())
+        if self._elapsed(at) + early - self._offset >= block * self.block_seconds * CLOCK:
+            return block + 1, at
+        return block, start
+
+    def _lines(self, end: int, keys: List[int]) -> List[str]:
+        """What the screen says, if the stream resumes at end, and keys are
+        the keyframes until then with the stream's own first one."""
+        whole = _player_clock(self._elapsed(end) - self._offset)
+        block, start = self._block, self._block_start
+        for at in keys if self.block_seconds else ():
+            block, start = self._next_block(block, start, at)
+        if block < 2:
+            return ["Ad Removed", f"Stream resumes at {whole}"]
+        return ["Ad Removed",
+                f"Stream resumes at {_player_clock(_since(end, start))} in block {block:03d}",
+                f"{whole} in the whole recording"]
+
+    def _fill(self, end: int, resumes: Optional[bool]) -> bytes:
+        """The screen and silence from where the last one got to until
+        end. resumes is None if the stream doesn't resume there, or else
+        whether it does with a keyframe."""
+        assert self._good is not None and self._video is not None
+        start, self._filled = self._filled, end
+        length = _since(end, start)
+        if length <= 0:
+            return b""
+        # At the stream's own frame rate, or a hair slower to fit exactly.
+        # (Faster, and two pictures could round to the same time.)
+        count = max(1, int(length / self._frame + 0.01))
+        every = max(1, round(CARD_KEYFRAMES / self._frame))
+        times = [(start + length * k // count) % PTS_WRAP for k in range(count)]
+        lines = ["Ad Removed"]
+        if resumes is not None:
+            lines = self._lines(end, times[::every] + [end] * resumes)
+        card = AdCard(*self._good, lines)
+        sound = self._silent_until(end)
+        out = bytearray()
+        for k, pts in enumerate(times):
+            while sound and _since(sound[0].pts, pts) <= 0:
+                out += self._send(sound.pop(0))
+            dts = (pts - self._delay) % PTS_WRAP
+            if self._last_dts is not None and _since(dts, self._last_dts) <= 0:
+                dts = (self._last_dts + 1) % PTS_WRAP
+                if _since(dts, pts) > 0:
+                    pts = dts
+            pes = _Pes(self._video, pts, dts, made=True)
+            pes.key = k % every == 0
+            pcr = None
+            if self._pcr_pid == self._video and self._pcr_lead is not None:
+                pcr = dts - self._pcr_lead
+            pes.packets = _packets(self._video, 0xE0, pts, dts, card.picture(pes.key),
+                                   key=pes.key, pcr=pcr)
+            out += self._send(pes)
+        for pes in sound:
+            out += self._send(pes)
+        return bytes(out)
+
+    def _silent_until(self, end: int) -> List[_Pes]:
+        """Silence for each of the stream's sounds, up to end."""
+        out = []
+        for pid in self._last_sound:
+            coming = self._sound.get(pid)
+            if (coming is not None and coming.pts is not None
+                    and _since(coming.pts, self._drop_start) < 0):
+                continue  # the stream's own sound isn't all here yet
+            silence = self._silence.get(pid) or self._start_silence(pid)
+            if silence is not None:
+                out += silence.until(pid, end)
+        return out
+
+    def _start_silence(self, pid: int) -> Optional[_Silence]:
+        pts, packets = self._last_sound[pid]
+        es = bytearray()
+        for p in packets:
+            start = 5 + p[4] if p[3] & 0x20 else 4
+            if p[1] & 0x40:
+                start += 9 + p[start + 8] if start + 8 < TS_PACKET else TS_PACKET
+            es += p[start:]
+        frames = adts_frames(bytes(es))
+        made = silent_frame(frames[-1]) if frames else None
+        if made is None:
+            return None
+        silence = _Silence(made[0], made[1], pts)
+        silence.start = silence.at(len(frames))
+        self._silence[pid] = silence
+        return silence
 
     # -- giving back --------------------------------------------------
 
@@ -725,8 +1054,7 @@ class TsCleaner:
         if afc & 2:
             length = p[4]
             if length >= 7 and p[5] & 0x10:  # PCR
-                base = p[6] << 25 | p[7] << 17 | p[8] << 9 | p[9] << 1 | p[10] >> 7
-                base = (base - offset) % PTS_WRAP
+                base = (_read_pcr(p) - offset) % PTS_WRAP
                 p[6] = (base >> 25) & 0xFF
                 p[7] = (base >> 17) & 0xFF
                 p[8] = (base >> 9) & 0xFF
@@ -745,11 +1073,11 @@ class TsCleaner:
         if pts is None:
             return self._offset
         offset = 0
-        for a, b in self._ranges:
+        for a, b, cut in self._ranges:
             if 0 <= _since(pts, a) < _since(b, a):
                 return None
             if _since(pts, b) >= 0:
-                offset += (b - a) % PTS_WRAP
+                offset += cut
         if self._dropping and _since(pts, self._drop_start) >= 0:
             return None
         return offset
@@ -757,13 +1085,26 @@ class TsCleaner:
     def _send(self, pes: _Pes) -> bytes:
         """The packets of a kept picture or sound run, moved back by the
         time left out before it."""
+        out = bytearray()
+        offset: Optional[int] = self._offset
         if pes.pid == self._video:
-            offset: Optional[int] = self._offset
-        else:
+            if pes.dts is not None:
+                self._last_dts = pes.dts
+            if pes.key and pes.pts is not None and self.block_seconds:
+                self._block, self._block_start = self._next_block(
+                    self._block, self._block_start, pes.pts)
+        elif not pes.made:
             offset = self._sound_offset(pes.pts)
             if offset is None:
                 return b""
-        out = bytearray()
+            if pes.pid in self._aac and pes.pts is not None:
+                # The stream's own sound is back after an ad: fill what's
+                # left before it. Then the next silence follows on from it.
+                silence = self._silence.pop(pes.pid, None)
+                if silence is not None:
+                    for run in silence.until(pes.pid, pes.pts):
+                        out += self._send(run)
+                self._last_sound[pes.pid] = (pes.pts, pes.packets)
         for p in pes.packets:
             self._shift(p, offset)
             out += self._out(p)
@@ -791,10 +1132,10 @@ class TsCleaner:
 
 
 def clean_file(src: Path, dst: Path, log: Optional[Callable[[str], None]] = None,
-               cancelled: Callable[[], bool] = lambda: False) -> int:
-    """Copy src to dst through a TsCleaner. Returns the 90 kHz ticks left
+               cancelled: Callable[[], bool] = lambda: False, block_seconds: int = 0) -> int:
+    """Copy src to dst through a TsCleaner. Returns the 90 kHz ticks taken
     out (0: dst is the same as src)."""
-    cleaner = TsCleaner(log)
+    cleaner = TsCleaner(log, block_seconds)
     with open(src, "rb") as fin, open(dst, "wb") as fout:
         while True:
             if cancelled():
@@ -804,4 +1145,4 @@ def clean_file(src: Path, dst: Path, log: Optional[Callable[[str], None]] = None
                 break
             fout.write(cleaner.feed(chunk))
         fout.write(cleaner.flush())
-    return cleaner.left_out
+    return cleaner.taken_out

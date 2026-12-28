@@ -1,5 +1,6 @@
-"""TsCleaner: leaving out the pictures of a Twitch-style ad break that
-reach the recording without their own settings (see tsclean)."""
+"""TsCleaner: the "Ad Removed" screen over the pictures of a Twitch-style
+ad break that reach the recording without their own settings (see
+tsclean)."""
 
 import shutil
 import subprocess
@@ -8,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from clipclaw import tsclean
+from clipclaw.downloader import build_segment_command
 from clipclaw.tsclean import TsCleaner, clean_file
 
 needs_ffmpeg = pytest.mark.skipif(
@@ -63,9 +65,31 @@ def _times(path: Path, stream: str):
     return sorted(tuple(float(x) for x in line.split(",")[:2]) for line in out.split() if line)
 
 
-def _clean(src: Path, dst: Path, chunk: int):
+def _levels(path: Path):
+    """The brightness of each picture, 0 to 255."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-fps_mode", "passthrough",
+                          "-vf", "scale=16:9", "-pix_fmt", "gray", "-f", "rawvideo", "-"],
+                         capture_output=True, check=True).stdout
+    return [sum(raw[k:k + 144]) / 144 for k in range(0, len(raw), 144)]
+
+
+@pytest.fixture
+def said(monkeypatch):
+    """What each "Ad Removed" screen says."""
+    screens = []
+
+    class Card(tsclean.AdCard):
+        def __init__(self, *args):
+            screens.append(args[4])
+            super().__init__(*args)
+
+    monkeypatch.setattr(tsclean, "AdCard", Card)
+    return screens
+
+
+def _clean(src: Path, dst: Path, chunk: int, **options):
     logs = []
-    cleaner = TsCleaner(logs.append)
+    cleaner = TsCleaner(logs.append, **options)
     with open(src, "rb") as fin, open(dst, "wb") as fout:
         while True:
             data = fin.read(chunk)
@@ -78,7 +102,113 @@ def _clean(src: Path, dst: Path, chunk: int):
 
 @needs_ffmpeg
 @pytest.mark.parametrize("chunk", [1000, 1 << 16])
-def test_the_ad_break_is_left_out_without_a_gap(tmp_path, chunk):
+def test_a_screen_takes_the_place_of_the_ad_break(tmp_path, chunk, said):
+    mixed = _make_ad_break(tmp_path)
+    assert _decode_errors(mixed) > 0  # the fixture shows the bug
+    out = tmp_path / "out.ts"
+    cleaner, logs = _clean(mixed, out, chunk)
+
+    assert _decode_errors(out) == 0
+    assert logs == ["Put an \"Ad Removed\" screen over pictures that can't be shown, from 0:04 to 0:07 "
+                    "in the recording. On Twitch that's an ad break."]
+    assert said == [["Ad Removed", "Stream resumes at 0:07"]]
+    # Every picture of the stream is at the time it had.
+    v, was = _times(out, "v"), _times(mixed, "v")
+    c1, c2 = len(_times(tmp_path / "c1.ts", "v")), len(_times(tmp_path / "c2.ts", "v"))
+    assert v[:c1] == was[:c1] and v[-c2:] == was[-c2:]
+    # The screen fills the time between them, at the stream's frame rate.
+    screen = [p for p, _ in v[c1:-c2]]
+    assert abs(len(screen) - 75) <= 1 and abs(screen[0] - v[c1 - 1][0] - 0.04) < 0.001
+    steps = [b - a for a, b in zip(screen, screen[1:] + [v[-c2][0]])]
+    assert all(0.0399 < s < 0.041 for s in steps), steps
+    levels = _levels(out)
+    assert len(levels) == len(v)
+    assert all(level < 40 for level in levels[c1:-c2])
+    assert min(levels[:c1] + levels[-c2:]) > 60
+    # The sound runs on through it, with no gap longer than one AAC frame.
+    a = _times(out, "a")
+    assert all(-0.001 < q - (p + d) < 1024 / 48000 for (p, d), (q, _) in zip(a, a[1:]))
+    assert a[0] == _times(mixed, "a")[0] and a[-1] == _times(mixed, "a")[-1]
+    # And it's silent while the screen shows.
+    sound = subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-map", "0:a", "-ac", "1",
+                            "-f", "s16le", "-"], capture_output=True, check=True).stdout
+    middle = [int((t - a[0][0]) * 48000) * 2 for t in (screen[0] + 0.3, screen[-1] - 0.1)]
+    assert not any(sound[middle[0]:middle[1]])
+    assert any(sound[:middle[0]]) and any(sound[middle[1] + 48000:])
+
+
+@needs_ffmpeg
+def test_a_recording_that_ends_in_an_ad_break(tmp_path, said):
+    """There's no time to jump to, but the recording is as long as it was."""
+    mixed = _make_ad_break(tmp_path)
+    (tmp_path / "list.txt").write_text("file c1.ts\nfile ad.ts\n")
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(tmp_path / "list.txt"),
+         "-map", "0", "-c", "copy", "-f", "mpegts", str(mixed)],
+        check=True, capture_output=True,
+    )
+    out = tmp_path / "out.ts"
+    _clean(mixed, out, 1 << 16)
+    assert said == [["Ad Removed"]]
+    assert _decode_errors(out) == 0
+    assert abs(_times(out, "v")[-1][0] - _times(mixed, "v")[-1][0]) < 0.001
+
+
+@needs_ffmpeg
+def test_a_very_long_ad_break_isnt_held_back(tmp_path, monkeypatch, said):
+    """In case it isn't one: the screen is given back as it goes."""
+    monkeypatch.setattr(tsclean, "MAX_WAIT", 1.5 * tsclean.CLOCK)
+    mixed = _make_ad_break(tmp_path)
+    out = tmp_path / "out.ts"
+    _clean(mixed, out, 1 << 16)
+    assert said == [["Ad Removed"], ["Ad Removed", "Stream resumes at 0:07"]]
+    assert _decode_errors(out) == 0
+    assert len(_times(out, "v")) in range(len(_times(mixed, "v")), len(_times(mixed, "v")) + 3)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("seconds,block", [(2, 4), (3, 3), (4, 2), (5, 2), (9, 1)])
+def test_the_screen_says_which_block_the_stream_resumes_in(tmp_path, said, seconds, block):
+    out = tmp_path / "out.ts"
+    _clean(_make_ad_break(tmp_path), out, 1 << 16, block_seconds=seconds)
+    subprocess.run(build_segment_command(Path(shutil.which("ffmpeg")), str(out), tmp_path / "x", ".ts", seconds),
+                   check=True, capture_output=True)
+    blocks = sorted(tmp_path.glob("x *.ts"))
+    times = {b: [t for t, _ in _times(b, "v")] for b in blocks}
+    dark = [(b, t) for b in blocks for t, level in zip(times[b], _levels(b)) if level < 40]
+    # The stream resumes with the picture after the last dark one.
+    name, last = dark[-1]
+    resumes = last + 0.04 - times[name][0]
+    assert name.name == f"x {block:03d}.ts"
+    if block == 1:
+        assert said == [["Ad Removed", "Stream resumes at 0:07"]]
+    else:
+        assert said == [["Ad Removed", f"Stream resumes at 0:{int(resumes):02d} in block {block:03d}",
+                         "0:07 in the whole recording"]]
+
+
+@needs_ffmpeg
+def test_times_carry_on_when_the_streams_clock_starts_again(tmp_path, said):
+    """MPEG-TS times go back to 0 every 26.5 hours."""
+    mixed = _make_ad_break(tmp_path)
+    data = bytearray(mixed.read_bytes())
+    shifter = TsCleaner()
+    for at in range(0, len(data), 188):
+        p = data[at:at + 188]
+        shifter._shift(p, 6 * tsclean.CLOCK)  # the first pictures are before 0 now
+        data[at:at + 188] = p
+    mixed.write_bytes(data)
+    cleaner, logs = _clean(mixed, tmp_path / "out.ts", 1 << 16)
+    assert said == [["Ad Removed", "Stream resumes at 0:07"]]
+    assert "from 0:04 to 0:07" in logs[0]
+    cleaner._first, cleaner._now = 0, (5, 100 * 3600 * tsclean.CLOCK)
+    assert cleaner._elapsed(10) == 100 * 3600 * tsclean.CLOCK + 5
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("chunk", [1000, 1 << 16])
+def test_the_ad_break_is_cut_out_if_the_screen_cant_be_written(tmp_path, monkeypatch, chunk):
+    monkeypatch.setattr(tsclean, "can_write", lambda sps, pps: False)
     mixed = _make_ad_break(tmp_path)
     assert _decode_errors(mixed) > 0  # the fixture shows the bug
     out = tmp_path / "out.ts"

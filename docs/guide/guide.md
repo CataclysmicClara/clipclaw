@@ -152,13 +152,25 @@ It lists what it found and asks before it starts. Blocks are finished first, so 
 
 Leave **Convert with ffmpeg when it ends** unticked to keep the recording as it is. ClipClaw always records live streams as MPEG-TS (`.ts`). A `.ts` file plays even when the recording stops early, so you can open it in VLC while it's still recording, and a dropped connection never leaves you with a broken file. Some editing programs don't open `.ts` files, so tick the box if you'll edit the video.
 
-**Ads on Twitch.** Twitch puts its ads into the stream itself, and they can reach ClipClaw without the settings their pictures were made with, so ffmpeg reads them with the stream's own settings and they come out as smeared coloured blocks. ClipClaw checks every picture of a live recording and leaves those ad pictures out, with the sound that plays over them. It then closes the gap, so the recording carries straight on from the last picture before the ad to the first one after it. The log says what it left out, for example:
+**Ads on Twitch.** Twitch puts its ads into the stream itself, and they can reach ClipClaw without the settings their pictures were made with, so ffmpeg reads them with the stream's own settings and they come out as smeared coloured blocks. ClipClaw checks every picture of a live recording and puts a black screen over those ad pictures, with silence, for exactly as long as the ad ran. Everything after the ad stays at the time it was streamed.
 
-`Left out 3:01 of pictures that can't be shown, 6:28 into the recording. On Twitch that's an ad break.`
+![The Ad Removed screen, with the time the stream resumes](screenshots/ad-removed.png)
 
-- The recording, or the block the ad fell in, comes out that much shorter than the time it recorded for. Blocks still join exactly, because the ad is taken out before the stream is cut into blocks.
+The screen gives you the time to jump to:
+
+- **One file:** "Stream resumes at 9:29". Go to 9:29 in your player and you land on the last moment of the black screen, less than a second before the stream comes back.
+- **Blocks:** the time in the block where the stream comes back, then the time in the joined file. "Stream resumes at 6:29 in block 002" means `... 002.mp4` at 6:29, and "16:29 in the whole recording" is for the file **Also join the blocks into one file when it ends** makes. If the stream comes back in block 001 the two are the same, so you see one time.
+
+The log says where the screen is, for example:
+
+`Put an "Ad Removed" screen over pictures that can't be shown, from 6:28 to 9:29 in the recording. On Twitch that's an ad break.`
+
+- The recording is written up to the start of the ad, then waits until the ad is over, because the screen needs the time it ended. A `.ts` you're watching while it records stands still for that long, and nothing is lost.
+- If the recording stops during an ad, or an ad runs longer than 15 minutes, the screen says "Ad Removed" with no time.
+- Nothing is re-encoded for this. The screen adds about 8 MB a minute to a 1080p recording, usually much less than the ad itself.
+- A few streams use a kind of video ClipClaw can't write the screen for (10-bit, for example). There it cuts the ad out and closes the gap, and the log says "Left out 3:01 of pictures that can't be shown".
 - An ad that arrives with its own settings plays properly, so it stays in the recording.
-- An ad at the very start of a recording, before any of the stream's own pictures, is kept as it came, because there's nothing yet to check it against. ClipClaw only leaves out pictures when the same settings have already worked for the stream.
+- An ad at the very start of a recording, before any of the stream's own pictures, is kept as it came, because there's nothing yet to check it against. ClipClaw only covers pictures when the same settings have already worked for the stream.
 - While the ad plays, yt-dlp's ffmpeg writes hundreds of lines like `[NULL @ 0000…] illegal memory management control operation` and `reference count 3 overflow`. ClipClaw keeps them out of the log, even with **Show yt-dlp's own messages** ticked, and writes one line in their place: "ffmpeg found pictures in the stream it can't read."
 - If you have Twitch Turbo, or subscribe to the channel, signing in with **Use cookies from** may get you the stream without ads, the same as in your browser.
 
@@ -562,9 +574,9 @@ Your Python doesn't need pip of its own. If ClipClaw was installed with pipx and
 
 **Cutting a clip takes ages.** The clip is re-encoded so the cut is exact. On an older computer without a usable graphics card encoder, a long or 4K clip can take longer than the clip itself. The status line shows "Cutting the clip" with the time left.
 
-**Does Live stream work on Twitch?** Yes. Paste the channel link, like `twitch.tv/name`. **Wait until it starts** works there: ClipClaw checks every 30 seconds while the channel is offline. **From the start** only works if the streamer saves past broadcasts. Twitch puts ads in the stream. ClipClaw leaves out the ones that can't be shown and closes the gap (see **Ads on Twitch** under Live stream).
+**Does Live stream work on Twitch?** Yes. Paste the channel link, like `twitch.tv/name`. **Wait until it starts** works there: ClipClaw checks every 30 seconds while the channel is offline. **From the start** only works if the streamer saves past broadcasts. Twitch puts ads in the stream. ClipClaw puts an "Ad Removed" screen over the ones that can't be shown, with the time the stream resumes (see **Ads on Twitch** under Live stream).
 
-**My Twitch recording has coloured blocks for a few minutes, or the log filled up with `[NULL @ …]` lines.** That's an ad break that reached the recording without its own picture settings, so it can't be shown. ClipClaw now leaves those pictures out as it records, and the log says "Left out … of pictures that can't be shown". A whole `.ts` recording from before this change is checked the same way when you press **Convert leftover recordings**. Blocks already saved as MP4 aren't changed: cut the broken minutes out in your editor. They're the ad, so nothing of the stream is lost.
+**My Twitch recording has coloured blocks for a few minutes, or the log filled up with `[NULL @ …]` lines.** That's an ad break that reached the recording without its own picture settings, so it can't be shown. ClipClaw now puts a black "Ad Removed" screen over those pictures as it records, and the log says where. A whole `.ts` recording from before this change is checked the same way when you press **Convert leftover recordings**. Blocks already saved as MP4 aren't changed: cut the broken minutes out in your editor. They're the ad, so nothing of the stream is lost.
 
 **Can I record a long stream in smaller files?** Yes. Tick **Split into blocks of** under Live stream and type how many minutes each file should be. The blocks join back in any video editor with nothing missing or repeated. They're MP4s unless you untick **Save the blocks as MP4**.
 
