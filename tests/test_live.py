@@ -606,25 +606,35 @@ def test_block_minutes_box(tmp_path, monkeypatch):
 
 
 NOISE_LINE = ("ffmpeg found pictures in the stream it can't read. On Twitch that's an ad break. "
-              "ClipClaw leaves those pictures out of the recording, and leaves ffmpeg's messages "
+              "ClipClaw puts an \"Ad Removed\" screen over them, and leaves ffmpeg's messages "
               "about them out of this log.")
 
 
 @needs_ffmpeg
-def test_blocks_leave_out_an_ad_break_and_ffmpegs_messages_about_it(tmp_path, monkeypatch):
-    from test_tsclean import _decode_errors, _make_ad_break
+def test_blocks_get_a_screen_over_an_ad_break_and_no_ffmpeg_messages(tmp_path, monkeypatch):
+    from test_tsclean import _decode_errors, _levels, _make_ad_break
 
-    job, source, out, logs, _ = _block_job(tmp_path, monkeypatch, "end noisy")
+    job, source, out, logs, _ = _block_job(tmp_path, monkeypatch, "end noisy", live_join=True)
     parts = tmp_path / "parts"
     parts.mkdir()
     shutil.copy(_make_ad_break(parts), source)
     files = job.run("https://example.com/live")
-    assert [f.name for f in files] == ["Stream 100% [abc] 001.mp4", "Stream 100% [abc] 002.mp4"]
+    assert [f.name for f in files] == ["Stream 100% [abc] 001.mp4", "Stream 100% [abc] 002.mp4",
+                                       "Stream 100% [abc] 003.mp4", "Stream 100% [abc].mp4"]
     assert all(_decode_errors(f) == 0 for f in files)
+    # The joined file has the stream's pictures at the times they had, and
+    # the screen in the ad's place.
+    joined = files[-1]
+    was, now = _times(source, "v"), sorted(_times(joined, "v"))
+    first = min(p for p, _, _ in was)
+    assert abs(max(p for p, _, _ in was) - first - now[-1][0]) < 0.001
+    dark = [p for (p, _, _), level in zip(now, _levels(joined)) if level < 40]
+    assert abs(dark[0] - 4.02) < 0.05 and abs(dark[-1] - 7.0) < 0.05
+    assert sum(len(_times(f, "v")) for f in files[:-1]) == len(now)
     assert logs.count(NOISE_LINE) == 1, "\n".join(logs)
     assert not any("@ 0" in line or "Last message repeated" in line for line in logs)
-    assert ("Left out 0:03 of pictures that can't be shown, 0:04 into the recording. "
-            "On Twitch that's an ad break.") in logs
+    assert ("Put an \"Ad Removed\" screen over pictures that can't be shown, from 0:04 to 0:07 "
+            "in the recording. On Twitch that's an ad break.") in logs
 
 
 @needs_ffmpeg
@@ -642,7 +652,7 @@ def test_a_whole_recording_is_cleaned_when_it_ends(tmp_path):
     assert job._clean_recording(rec, tmpdir) == rec
     assert _decode_errors(rec) == 0
     assert progress == ["Checking the pictures of Show [abc].ts"]
-    assert logs[-1].startswith("Left out 0:03 of pictures")
+    assert logs[-1].startswith("Put an \"Ad Removed\" screen over pictures that can't be shown, from 0:04 to 0:07")
     assert list(tmpdir.iterdir()) == []
     # A clean recording is left exactly as it was.
     plain = tmp_path / "Plain [x].ts"

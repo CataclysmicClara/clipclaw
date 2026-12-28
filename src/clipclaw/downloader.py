@@ -1408,7 +1408,8 @@ class _BlockSaver:
     def _run(self) -> None:
         seg: Optional[subprocess.Popen] = None
         # MPEG-TS goes through a TsCleaner on its way to ffmpeg, which
-        # leaves out the pictures that can't be shown (Twitch ads).
+        # puts an "Ad Removed" screen over the pictures that can't be
+        # shown (Twitch ads).
         cleaner: Optional[TsCleaner] = None
         try:
             while True:
@@ -1422,7 +1423,7 @@ class _BlockSaver:
                         self.error = str(exc)
                         break
                     if self.ext == ".ts":
-                        cleaner = TsCleaner(self.job.log)
+                        cleaner = TsCleaner(self.job.log, self.seconds)
                 data = cleaner.feed(chunk) if cleaner else chunk
                 try:
                     assert seg.stdin is not None
@@ -2062,7 +2063,7 @@ class Job:
             if not (self._block_seconds() and not self.settings.live_from_start):
                 # Blocks saved as they came in were cleaned on the way
                 # (_BlockSaver); a whole recording is cleaned now.
-                recorded = [self._clean_recording(f, tmpdir) for f in recorded]
+                recorded = [self._clean_recording(f, tmpdir, self._block_seconds()) for f in recorded]
             if self._block_seconds() and self.settings.live_from_start:
                 # Recorded whole (see _record): cut it up now.
                 recorded = [b for f in recorded for b in self._split_recording(f, tmpdir)]
@@ -2206,19 +2207,19 @@ class Job:
         self.log(f"Joined the blocks into {dst.name}.")
         return dst
 
-    def _clean_recording(self, path: Path, tmpdir: Path) -> Path:
+    def _clean_recording(self, path: Path, tmpdir: Path, block_seconds: int = 0) -> Path:
         """Run a whole MPEG-TS recording through a TsCleaner (see
-        tsclean), so the pictures that can't be shown are left out, as
-        _BlockSaver does for blocks. The recording is only replaced when
-        something was left out, and kept as it is if anything goes
-        wrong."""
+        tsclean), so an "Ad Removed" screen goes over the pictures that
+        can't be shown, as _BlockSaver does for blocks. block_seconds is
+        how long its blocks will be, if it's cut up next. The recording is
+        only replaced when there were such pictures, and kept as it is if
+        anything goes wrong."""
         if path.suffix.lower() != ".ts" or not path.is_file():
             return path
         self.progress(f"Checking the pictures of {path.name}", None)
         cleaned = tmpdir / "cleaned.ts"
         try:
-            left_out = clean_file(path, cleaned, self.log, self._cancel.is_set)
-            if left_out:
+            if clean_file(path, cleaned, self.log, self._cancel.is_set, block_seconds):
                 os.replace(cleaned, path)
         except InterruptedError:
             self.log(f"Kept the recording: {path}")
@@ -2454,7 +2455,7 @@ class Job:
                     if not noise.told:
                         noise.told = True
                         self.log("ffmpeg found pictures in the stream it can't read. On Twitch that's an "
-                                 "ad break. ClipClaw leaves those pictures out of the recording, and "
+                                 "ad break. ClipClaw puts an \"Ad Removed\" screen over them, and "
                                  "leaves ffmpeg's messages about them out of this log.")
                     continue
                 if waiting and not (d or line.startswith("ERROR:")):

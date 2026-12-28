@@ -95,6 +95,23 @@ MIXED_URLS = [
 ]
 
 
+def ad_removed_picture(path: Path) -> None:
+    """The "Ad Removed" screen, as it is in a 1080p recording."""
+    from PIL import Image
+
+    from clipclaw.adcard import AdCard
+
+    # What it needs to know of a 1080p stream's settings.
+    sps = {"mb_width": 120, "mbs": 120 * 68, "crop": (0, 0, 0, 8)}
+    card = AdCard(b"", b"", sps, {"cabac": False}, [
+        "Ad Removed", "Stream resumes at 6:29 in block 002", "16:29 in the whole recording"])
+    picture = Image.frombytes("L", (card.width, card.height), card._luma).crop((0, 0, 1920, 1080))
+    picture = picture.point(lambda v: max(0, min(255, round((v - 16) * 255 / 219))))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    picture.resize((840, 473), Image.LANCZOS).convert("RGB").save(path, optimize=True)
+    print(f"saved {path.name}  840x473")
+
+
 class Shots:
     def __init__(self, out: Path, version: str | None) -> None:
         import tkinter as tk
@@ -346,6 +363,11 @@ class Shots:
             "Converting to 1080p50 (2560x1440 landscape)",
         ], "Converting to 1080p50  ETA 0:12", 64.0)
         self.save(name, self.root)
+
+    def shot_ad_removed(self, name):
+        # Not a picture of the window, so it's drawn without one.
+        self.root = self.tk.Tk()
+        ad_removed_picture(self.out / f"{name}.png")
 
     def shot_recording(self, name):
         self.root, app = self.window(live_convert=True)
