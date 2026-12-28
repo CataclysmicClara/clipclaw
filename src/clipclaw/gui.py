@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import webbrowser
+import _tkinter
 import tkinter as tk
 import tkinter.font as tkfont
 import zlib
@@ -53,10 +54,6 @@ from .settings import (
 )
 
 POLL_MS = 80
-# How long the window holds still after a section folds out or away
-# before it repaints in one go (see App._freeze_redraw). Long enough for
-# Tk to fit everything into the new window size, too short to notice.
-THAW_MS = 40
 # Characters next to each link for the tool it goes to, "Instaloader/yt-dlp".
 ROUTE_CHARS = 18
 
@@ -90,30 +87,45 @@ DOWNLOAD_BG_OFF = "#a8b3c2"
 Item = Tuple[str, bool]
 
 
-def _rounded_png(colour: str, radius: int) -> bytes:
-    """A small PNG of a filled rectangle with rounded, smoothed corners.
+# The size of the flat middle of the Download button's pictures. Bigger
+# than the button ever gets, so Tk draws it in one piece (see _rounded_png).
+ROUNDED_MIDDLE = (800, 200)
 
-    Tk stretches the middle of it to the button's size and keeps the
-    corners as drawn, so one picture serves any button size."""
+
+def _rounded_png(colour: str, radius: int, middle: Tuple[int, int] = ROUNDED_MIDDLE) -> bytes:
+    """A PNG of a filled rectangle with rounded, smoothed corners.
+
+    Tk keeps the corners as drawn and tiles the middle to the button's
+    size. The middle is bigger than the button, so it takes one tile. A
+    small middle took thousands: on Windows each tile of a picture with
+    see-through corners is blended on its own, and redrawing the button
+    took about 0.2 seconds, so the window showed half-drawn every time
+    it changed size."""
     r, g, b = (int(colour[i:i + 2], 16) for i in (1, 3, 5))
-    side = radius * 2 + 2
+    width, height = radius * 2 + middle[0], radius * 2 + middle[1]
     samples = 4
-    rows = []
-    for y in range(side):
-        row = bytearray(b"\0")  # PNG filter type: none
-        for x in range(side):
+    # How much of each pixel of the top-left corner the circle covers.
+    corner = []
+    for y in range(radius):
+        line = []
+        for x in range(radius):
             covered = 0
             for sy in range(samples):
                 for sx in range(samples):
-                    px = x + (sx + 0.5) / samples
-                    py = y + (sy + 0.5) / samples
-                    # Distance past the nearest corner circle's centre.
-                    dx = max(radius - px, 0, px - (side - radius))
-                    dy = max(radius - py, 0, py - (side - radius))
+                    dx = radius - (x + (sx + 0.5) / samples)
+                    dy = radius - (y + (sy + 0.5) / samples)
                     if dx * dx + dy * dy <= radius * radius:
                         covered += 1
-            row += bytes((r, g, b, round(255 * covered / samples ** 2)))
-        rows.append(bytes(row))
+            line.append(bytes((r, g, b, round(255 * covered / samples ** 2))))
+        corner.append(line)
+    solid = bytes((r, g, b, 255))
+    rows = []
+    for y in range(radius):
+        left = b"".join(corner[y])
+        right = b"".join(reversed(corner[y]))
+        rows.append(b"\0" + left + solid * middle[0] + right)  # filter type: none
+    flat = b"\0" + solid * width
+    rows = rows + [flat] * middle[1] + rows[::-1]
 
     def chunk(kind: bytes, data: bytes) -> bytes:
         return (
@@ -123,7 +135,7 @@ def _rounded_png(colour: str, radius: int) -> bytes:
 
     return (
         b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 6, 0, 0, 0))
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
         + chunk(b"IDAT", zlib.compress(b"".join(rows)))
         + chunk(b"IEND", b"")
     )
@@ -158,9 +170,9 @@ class App:
         self.extras_installed = set(extras.available())
         self.pixiv_dlg: Optional[tk.Toplevel] = None
         # While a section folds out or away on Windows, the window doesn't
-        # repaint (see _freeze_redraw). The pending repaint, if any.
+        # repaint until it's finished (see _resize_around).
         self.win_redraw = sys.platform.startswith("win")
-        self.thaw_id: Optional[str] = None
+        self.resizing = False
 
         root.title(f"ClipClaw {__version__}")
         self._set_icon()
@@ -615,9 +627,11 @@ class App:
                     w.grid()
                 else:
                     w.grid_remove()
+            # Inside the change, so the greyed-out choices and wrapped
+            # hints are in place before the window repaints.
+            self._apply_option_states()
 
         self._resize_around(change, show, True)
-        self._apply_option_states()
 
     @staticmethod
     def _grid_columns(box, skip, least=(0, 0, 0)) -> List[int]:
@@ -728,65 +742,93 @@ class App:
     def _resize_around(self, change, show: bool, resize: bool) -> None:
         """Run change(), which shows or hides a section, and grow or shrink
         the window by the section's height, even after it has been
-        resized by hand (Tk stops fitting the window to its contents then)."""
-        if not resize:
-            change()
-            return
-        self._freeze_redraw()
-        self.root.update_idletasks()
-        before = self.main.winfo_reqheight()
-        # Measured before the change: while the window has never been
-        # resized, Tk refits it to its contents by itself.
-        width, height = self.root.winfo_width(), self.root.winfo_height()
-        change()
-        self.root.update_idletasks()
-        diff = self.main.winfo_reqheight() - before
-        if width <= 1:
-            return  # not on screen yet: Tk sizes it to fit when it is
-        new_height = height + diff
-        if show:
-            # Not past the bottom of the screen; leave room for a taskbar.
-            room = self.root.winfo_screenheight() - self.root.winfo_y() - 60
-            new_height = max(height, min(new_height, room))
-        # Wider too, if the section needs it.
-        width = max(width, self.root.winfo_reqwidth())
-        self.root.geometry(f"{width}x{max(new_height, 300)}")
-
-    def _freeze_redraw(self) -> None:
-        """Stop the window repainting until a section has finished folding
-        out or away, then repaint it in one go THAW_MS later.
+        resized by hand (Tk stops fitting the window to its contents then).
 
         On Windows every widget is a window of its own, and Windows
         repaints each one as soon as it moves. Showing a section lays
         everything out again inside the old window size first, and only
-        then does the window grow, so for a moment you'd see widgets
-        squashed together, drawn twice or cut off. WM_SETREDRAW keeps the
-        old picture on screen while that happens. Elsewhere it does
-        nothing: the window there already repaints in one go."""
-        if not self.win_redraw:
+        then does the window grow, so painted as it happened you'd see
+        widgets squashed together, drawn twice or cut off. So on Windows
+        the window stops repainting first (WM_SETREDRAW), and everything
+        happens in this one call: the change, the new window size, the
+        layout at that size and then one repaint of the whole window.
+        Nothing is left for later, so the screen goes from the old
+        picture to the new one with nothing in between."""
+        if not resize:
+            change()
             return
-        if self.thaw_id is None:
-            try:
-                set_redraw(self.root.winfo_id(), False)
-            except Exception:
-                return
-        else:
-            # Another section moved while frozen: wait for that one too.
-            self.root.after_cancel(self.thaw_id)
-        self.thaw_id = self.root.after(THAW_MS, self._thaw_redraw)
+        if self.resizing:
+            # A click that came in while settling below: do it next.
+            self.root.after_idle(lambda: self._resize_around(change, show, resize))
+            return
+        frozen = self._freeze_redraw()
+        self.resizing = True
+        try:
+            self.root.update_idletasks()
+            before = self.main.winfo_reqheight()
+            # Measured before the change: while the window has never been
+            # resized, Tk refits it to its contents by itself.
+            width, height = self.root.winfo_width(), self.root.winfo_height()
+            change()
+            self.root.update_idletasks()
+            diff = self.main.winfo_reqheight() - before
+            if width <= 1:
+                return  # not on screen yet: Tk sizes it to fit when it is
+            new_height = height + diff
+            if show:
+                # Not past the bottom of the screen; leave room for a taskbar.
+                room = self.root.winfo_screenheight() - self.root.winfo_y() - 60
+                new_height = max(height, min(new_height, room))
+            # Wider too, if the section needs it.
+            width = max(width, self.root.winfo_reqwidth())
+            self.root.geometry(f"{width}x{max(new_height, 300)}")
+            if frozen:
+                self._settle()
+        finally:
+            self.resizing = False
+            if frozen:
+                self._thaw_redraw()
+
+    def _settle(self) -> None:
+        """Resize the window now and lay everything out at the new size,
+        instead of leaving both for the main loop. Tk resizes the window
+        when it next goes idle, then queues a ConfigureNotify event that
+        only the main loop would hand to the layout."""
+        self.root.update_idletasks()
+        self._window_events()
+        self.root.update_idletasks()
+
+    def _window_events(self) -> None:
+        """Handle the window events Tk has queued (sizes, repaints), and no
+        timers or file events."""
+        flags = _tkinter.WINDOW_EVENTS | _tkinter.DONT_WAIT
+        for _ in range(200):
+            if not self.root.tk.dooneevent(flags):
+                break
+
+    def _freeze_redraw(self) -> bool:
+        """On Windows, stop the window repainting. The screen keeps showing
+        the old picture until _thaw_redraw. True if it froze."""
+        if not self.win_redraw:
+            return False
+        try:
+            set_redraw(self.root.winfo_id(), False)
+        except Exception:
+            return False
+        return True
 
     def _thaw_redraw(self) -> None:
-        """Let the window repaint again, and repaint all of it."""
-        self.thaw_id = None
+        """Let the window repaint again, and repaint all of it at once."""
         try:
-            # Anything still waiting to be laid out goes first, unseen.
+            set_redraw(self.root.winfo_id(), True)
+            # Sends every widget its WM_PAINT now. Tk turns each into an
+            # Expose event; handling them here and drawing straight away
+            # puts the whole new picture on screen in one go.
+            repaint(int(self.root.wm_frame(), 16))
+            self._window_events()
             self.root.update_idletasks()
-        finally:
-            try:
-                set_redraw(self.root.winfo_id(), True)
-                repaint(int(self.root.wm_frame(), 16))
-            except Exception:
-                pass
+        except Exception:
+            pass
 
     def _update_tools_flags(self) -> None:
         """While the tools are hidden, flag any that are missing (red) or
@@ -876,7 +918,9 @@ class App:
                 ("disabled", imgs["disabled"]),
                 ("pressed", imgs["pressed"]),
                 ("active", imgs["active"]),
-                border=radius, sticky="nsew",
+                # As small as the old picture, so the big middle (see
+                # _rounded_png) doesn't make the button bigger.
+                border=radius, sticky="nsew", width=radius * 2 + 2, height=radius * 2 + 2,
             )
         style.layout("Download.TButton", [
             ("Download.border", {"sticky": "nsew", "children": [
@@ -1987,7 +2031,7 @@ def _and(names: List[str]) -> str:
 
 
 WM_SETREDRAW = 0x000B
-RDW_INVALIDATE, RDW_ERASE, RDW_ALLCHILDREN, RDW_FRAME = 0x0001, 0x0004, 0x0080, 0x0400
+RDW_INVALIDATE, RDW_ERASE, RDW_ALLCHILDREN, RDW_UPDATENOW, RDW_FRAME = 0x0001, 0x0004, 0x0080, 0x0100, 0x0400
 
 
 @functools.lru_cache(maxsize=None)
@@ -2012,8 +2056,10 @@ def set_redraw(hwnd: int, on: bool) -> None:
 
 
 def repaint(hwnd: int) -> None:
-    """Windows only: repaint a window, its frame and every widget in it."""
-    _user32().RedrawWindow(hwnd, None, None, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME)
+    """Windows only: repaint a window, its frame and every widget in it,
+    sending each its WM_PAINT before this returns."""
+    flags = RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME
+    _user32().RedrawWindow(hwnd, None, None, flags)
 
 
 def main() -> None:

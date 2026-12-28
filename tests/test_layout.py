@@ -240,8 +240,9 @@ def test_pixiv_sign_in_note_moves_nothing(window, scaling, monkeypatch, tmp_path
 @pytest.mark.parametrize("fold", ("advanced", "live", "tools"))
 def test_window_holds_still_while_a_section_folds(window, fold, monkeypatch):
     """On Windows the window stops repainting before a section folds out
-    or away and repaints once, after the new layout and window size are
-    in place, so the half-finished layout in between never shows."""
+    or away. The new size and the layout at that size are done before it
+    repaints, once, and all before the click returns, so nothing is left
+    for the main loop to draw half-finished."""
     from clipclaw import gui
 
     root, app = window(1.333)
@@ -256,29 +257,33 @@ def test_window_holds_still_while_a_section_folds(window, fold, monkeypatch):
         "tools": lambda on: app._show_tools_box(on),
     }
     toggle = toggles[fold]
-
-    def settle():
-        root.after(gui.THAW_MS * 3)
-        root.update()
-
     toggle(False)
-    settle()
-    assert app.thaw_id is None
+    root.update()
     calls.clear()
 
     seen = []
     real_geometry = root.geometry
     monkeypatch.setattr(root, "geometry", lambda *a: (seen.append(list(calls)), real_geometry(*a))[1])
+    shown = []
+    real_thaw = app._thaw_redraw
+
+    def thaw():
+        # What the window looks like the moment it repaints.
+        shown.append((root.winfo_height(), app.download_btn.winfo_y(), app.main.winfo_height()))
+        real_thaw()
+
+    monkeypatch.setattr(app, "_thaw_redraw", thaw)
     toggle(True)
-    # Frozen before anything moved, and still frozen when the window grows.
-    assert calls == [("redraw", False)]
+    # Frozen before anything moved, still frozen when the window grew,
+    # and repainted once, before the click returned.
     assert seen == [[("redraw", False)]]
-    # A second section moving before the repaint waits for it too.
-    toggle(False)
-    assert calls == [("redraw", False)]
-    settle()
     assert calls == [("redraw", False), ("redraw", True), ("repaint",)]
-    assert app.thaw_id is None
+    # Nothing moves after the repaint: the main loop has nothing left to do.
+    root.update()
+    assert shown == [(root.winfo_height(), app.download_btn.winfo_y(), app.main.winfo_height())]
+    calls.clear()
+    toggle(False)
+    assert calls == [("redraw", False), ("redraw", True), ("repaint",)]
 
 
 def test_no_freeze_off_windows(window, monkeypatch):
@@ -288,26 +293,38 @@ def test_no_freeze_off_windows(window, monkeypatch):
     monkeypatch.setattr(gui, "set_redraw", lambda hwnd, on: pytest.fail("froze off Windows"))
     app.win_redraw = False
     app._show_advanced(not app.adv_shown)
-    assert app.thaw_id is None
 
 
 @pytest.mark.skipif(not __import__("sys").platform.startswith("win"), reason="Windows only")
-def test_real_freeze_on_windows(window):
+def test_real_freeze_on_windows(window, monkeypatch):
     """The real WM_SETREDRAW calls: the window counts as hidden to Windows
-    while frozen, and is back once it repaints."""
+    while frozen, and is back as soon as the section has folded out."""
     import ctypes
-
-    from clipclaw import gui
 
     root, app = window(1.333)
     root.update()
     visible = ctypes.windll.user32.IsWindowVisible
     hwnd = root.winfo_id()
     assert visible(hwnd)
+    states = []
+    real_settle = app._settle
+    monkeypatch.setattr(app, "_settle", lambda: (states.append(visible(hwnd)), real_settle())[1])
     app._show_advanced(not app.adv_shown)
-    assert app.thaw_id is not None
-    assert not visible(hwnd)
-    root.after(gui.THAW_MS * 3)
-    root.update()
-    assert app.thaw_id is None
+    assert states == [0]
     assert visible(hwnd)
+
+
+@pytest.mark.parametrize("scaling", SCALINGS)
+def test_download_button_picture_is_one_piece(window, scaling):
+    """The middle of the Download button's picture is bigger than the
+    button, so Tk draws it as one tile. A tiny middle meant thousands of
+    tiles, and on Windows the button took about 0.2 seconds to redraw
+    every time the window changed size."""
+    from clipclaw import gui
+
+    root, app = window(scaling)
+    root.update()
+    assert app.download_btn.winfo_width() < gui.ROUNDED_MIDDLE[0]
+    assert app.download_btn.winfo_height() < gui.ROUNDED_MIDDLE[1]
+    # The bigger picture doesn't make the button bigger.
+    assert app.download_btn.winfo_reqwidth() < 400
