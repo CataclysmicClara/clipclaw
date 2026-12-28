@@ -312,3 +312,19 @@ def test_real_freeze_on_windows(window, monkeypatch):
     app._show_advanced(not app.adv_shown)
     assert states == [0]
     assert visible(hwnd)
+
+
+@pytest.mark.parametrize("scaling", SCALINGS)
+def test_download_button_picture_is_one_piece(window, scaling):
+    """The middle of the Download button's picture is bigger than the
+    button, so Tk draws it as one tile. A tiny middle meant thousands of
+    tiles, and on Windows the button took about 0.2 seconds to redraw
+    every time the window changed size."""
+    from clipclaw import gui
+
+    root, app = window(scaling)
+    root.update()
+    assert app.download_btn.winfo_width() < gui.ROUNDED_MIDDLE[0]
+    assert app.download_btn.winfo_height() < gui.ROUNDED_MIDDLE[1]
+    # The bigger picture doesn't make the button bigger.
+    assert app.download_btn.winfo_reqwidth() < 400

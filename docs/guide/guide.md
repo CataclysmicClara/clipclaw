@@ -524,6 +524,8 @@ Your Python doesn't need pip of its own. If ClipClaw was installed with pipx and
 
 **"Could not update gallery-dl, you-get and Instaloader: pip isn't installed for the Python ClipClaw runs on".** Older versions of ClipClaw needed pip inside the Python they run on, and a pipx install that used uv has none. Update ClipClaw and press **Check for updates**. Newer versions fetch their own pip when your Python has none.
 
+**The window looked broken for a moment when a section opened or closed.** That was ClipClaw 0.2.17 and older on Windows. Update ClipClaw. Opening and closing a section now changes the window in one step, and dragging the window's edge redraws faster too.
+
 **The Download button stays grey.** ClipClaw hasn't found yt-dlp, ffmpeg or ffprobe yet, and a red flag next to **Show tools and versions** names the missing one. The status line says "yt-dlp, ffmpeg or ffprobe is missing. Check your connection and try again." Connect to the internet and press **Check for updates**.
 
 **I opened ClipClaw offline.** That's fine once the tools are installed. ClipClaw keeps using the copies it already has, and an amber "Tools couldn't update" flag shows until you're back online.
